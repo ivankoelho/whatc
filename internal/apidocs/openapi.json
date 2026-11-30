@@ -3,7 +3,7 @@
   "info": {
     "title": "WhatC API",
     "version": "1.0.0",
-    "description": "Contatos, mensagens e protocolos. A chave age com as permissões do usuário que a criou. Operações de escrita alteram dados reais e podem enviar mensagens a clientes."
+    "description": "Contatos, mensagens e protocolos. A chave age com as permissões do usuário que a criou. Operações de escrita alteram dados reais e podem enviar mensagens a clientes.\n\n## Autenticação\nEnvie a chave no cabeçalho `X-API-Key` (formato `whm_...`). Use o botão **Authorize** para informá-la.\n\n```bash\ncurl \"https://seu-servidor/api/contacts\" -H \"X-API-Key: whm_sua_chave\"\n```\n\n## Respostas\nSucesso: `{\"status\": \"success\", \"data\": {...}}`. Erro: `{\"status\": \"error\", \"message\": \"...\", \"data\": null}`.\n\n## Paginação\nAs listas paginadas aceitam `page` (padrão 1) e `limit` (máximo 100). Um `limit` fora do intervalo volta ao padrão do endereço."
   },
   "servers": [
     {
@@ -17,13 +17,16 @@
   ],
   "tags": [
     {
-      "name": "Contatos"
+      "name": "Contatos",
+      "description": "Pessoas atendidas pelo WhatsApp. A chave só enxerga as conversas que o usuário dela pode ver."
     },
     {
-      "name": "Mensagens"
+      "name": "Mensagens",
+      "description": "Histórico e envio de mensagens. **Os envios chegam a clientes reais** e exigem permissão de escrita no chat.\n\nSituações de uma mensagem: `pending`, `sent`, `delivered`, `read` e `failed`."
     },
     {
-      "name": "Protocolos"
+      "name": "Protocolos",
+      "description": "Um protocolo é um atendimento identificado por número; na API ele aparece como `occurrences`. `{id}` é o UUID, não o número: para localizar pelo número use `GET /occurrences?protocol=NUMERO`.\n\nA leitura exige `occurrences:read`. Sem `occurrences:view_all` (ou `conversations:view_all`), aparecem só os casos ligados ao usuário da chave: atribuídos a ele, abertos por ele, das equipes dele ou em que participa. Com `conversations:view_team`, também os das unidades e membros das equipes."
     }
   ],
   "paths": {
@@ -182,7 +185,8 @@
               "format": "uuid"
             }
           }
-        ]
+        ],
+        "description": "Padrão de 50 itens. Filtros: `search` (nome ou telefone; com 3 dígitos ou mais, também CPF/CNPJ), `tags` (separadas por vírgula, qualquer uma) e `status` (`new`, `in_progress`, `resolved`)."
       },
       "post": {
         "tags": [
@@ -263,7 +267,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Exige `contacts:write`. `phone_number` é obrigatório. O número é comparado em todas as grafias (com ou sem o nono dígito) e não gera duplicata:\n\n- contato de outro atendente ou já seu: `409`, `contact_exists_assigned`;\n- contato sem responsável: `409`, `contact_exists_unassigned`. Com `claim: true` o usuário da chave tenta assumi-lo, sujeito às regras da fila."
       }
     },
     "/contacts/counts": {
@@ -527,7 +532,8 @@
               "format": "uuid"
             }
           }
-        ]
+        ],
+        "description": "Exige `contacts:delete`. A exclusão é lógica (o registro é marcado como excluído)."
       }
     },
     "/contacts/{id}/assign": {
@@ -589,7 +595,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Exige `contacts:write` e acesso à conversa. Envie `user_id` com o UUID do usuário, ou `null` para remover o responsável."
       }
     },
     "/contacts/{id}/tags": {
@@ -1044,7 +1051,8 @@
             },
             "description": "Conta de WhatsApp"
           }
-        ]
+        ],
+        "description": "Padrão de 50 itens (máximo 100). Use `before_id` para buscar mensagens anteriores e `account` para filtrar pela conta do WhatsApp."
       },
       "post": {
         "tags": [
@@ -1163,7 +1171,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Texto:\n\n```json\n{\"type\": \"text\", \"content\": {\"body\": \"Olá!\"}}\n```\n\nBotões:\n\n```json\n{\"type\": \"interactive\", \"interactive\": {\"type\": \"button\", \"body\": \"Como prosseguir?\", \"buttons\": [{\"id\": \"sim\", \"title\": \"Sim\"}]}}\n```\n\nOpcionais: `whatsapp_account` e `reply_to_message_id`."
       }
     },
     "/contacts/{id}/mark-read": {
@@ -1391,7 +1400,8 @@
             }
           }
         },
-        "deprecated": true
+        "deprecated": true,
+        "description": "Rota antiga. Para enviar mensagens use `POST /contacts/{id}/messages`."
       }
     },
     "/messages/template": {
@@ -1471,7 +1481,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Informe `contact_id` ou `phone_number`, e `template_name` ou `template_id`. O modelo precisa estar aprovado. Um telefone sem cadastro cria o contato.\n\n```json\n{\"phone_number\": \"5511999999999\", \"template_name\": \"hello_world\", \"template_params\": {\"1\": \"João\"}}\n```\n\n`button_params` usa o índice do botão (começa em `\"0\"`); `header_params` preenche a variável de um cabeçalho de texto."
       }
     },
     "/messages/media": {
@@ -1546,7 +1557,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Envio em `multipart/form-data`: `contact_id` e `file` obrigatórios; `type` (`image`, `video`, `audio` ou `document`; padrão `image`), `caption` e `whatsapp_account` opcionais."
       }
     },
     "/messages/{id}/read": {
@@ -1593,7 +1605,8 @@
               "format": "uuid"
             }
           }
-        ]
+        ],
+        "description": "Ainda não implementado: responde `501`. Para marcar a conversa como lida use `POST /contacts/{id}/mark-read`."
       }
     },
     "/contacts/{id}/notes": {
@@ -2298,7 +2311,8 @@
               "format": "uuid"
             }
           }
-        ]
+        ],
+        "description": "Ordenados pela abertura, do mais novo ao mais antigo. Padrão de 30 itens (máximo 100); avance `page` enquanto `has_more` for `true`."
       },
       "post": {
         "tags": [
@@ -2489,7 +2503,8 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "description": "Quantidade de casos visíveis por situação. Aceita `team_id` e `unit_id`."
       }
     },
     "/occurrences/forward-targets": {
@@ -3590,7 +3605,8 @@
               "format": "uuid"
             }
           }
-        ]
+        ],
+        "description": "Sem paginação. O usuário da chave também precisa ter acesso à conversa do contato."
       }
     },
     "/occurrences/{id}": {
@@ -3637,7 +3653,8 @@
               "format": "uuid"
             }
           }
-        ]
+        ],
+        "description": "Além dos dados do protocolo, traz `can`, com as ações permitidas ao usuário da chave."
       },
       "put": {
         "tags": [
@@ -3917,7 +3934,8 @@
               "format": "uuid"
             }
           }
-        ]
+        ],
+        "description": "Todos os eventos de uma vez, do mais antigo ao mais novo."
       },
       "post": {
         "tags": [
@@ -4060,7 +4078,8 @@
             },
             "description": "Texto, até 100 caracteres"
           }
-        ]
+        ],
+        "description": "Do evento mais novo ao mais antigo, com `has_more` e `next_cursor`. Sem acesso à conversa do cliente, eventos `reply` e `process_message_used` vêm com `redacted: true` e sem conteúdo."
       }
     },
     "/occurrences/{id}/export/options": {
