@@ -1,0 +1,164 @@
+---
+title: Protocols (Occurrences)
+description: Query service protocols (occurrences), their status and history
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+## Overview
+
+An occurrence is a service case identified by a protocol number. In the API, protocols are exposed under `/api/occurrences`.
+
+All requests accept an [API key](/api-reference/api-keys) in the `X-API-Key` header.
+
+<Aside type="note">
+  Reading requires the `occurrences:read` permission. Without `occurrences:view_all` (or `conversations:view_all`), only cases related to the key's user are returned: assigned to or opened by them, belonging to their teams, or where they participate. Users with `conversations:view_team` also see cases from their teams' units and members.
+</Aside>
+
+## List Protocols
+
+```bash
+curl "https://your-server.com/api/occurrences?page=1&limit=100" \
+  -H "X-API-Key: whm_your_key"
+```
+
+Results are ordered by opening date, newest first.
+
+### Query Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `page` | integer | Page number (default: 1) |
+| `limit` | integer | Items per page (default: 30, max: 100; larger values fall back to the default) |
+| `protocol` | string | Partial, case-insensitive match on the protocol number |
+| `contact_id` | uuid | Filter by contact |
+| `stage_id` | uuid | Filter by stage |
+| `unit_id` | uuid | Filter by unit |
+| `team_id` | uuid | Filter by team |
+| `department_id` | uuid | Filter by department |
+| `category_id` | uuid | Filter by category |
+| `what_happened_id` | uuid | Filter by reason |
+| `general_state` | string | `new`, `in_progress`, `waiting_customer` or `resolved` |
+| `kind` | string | `service` or `internal` |
+| `open` | boolean | `true` returns only cases that are not closed |
+| `closed_since` | string | RFC3339 timestamp; returns cases closed at or after it |
+
+### Response
+
+Optional fields are omitted when empty.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "occurrences": [
+      {
+        "id": "uuid",
+        "protocol_number": "string",
+        "kind": "service",
+        "title": "Delivery problem",
+        "description": "...",
+        "contact_id": "uuid",
+        "contact_name": "John Doe",
+        "contact_phone": "5511999999999",
+        "stage_id": "uuid",
+        "stage_name": "In progress",
+        "general_state": "in_progress",
+        "priority": "normal",
+        "source": "string",
+        "assigned_user_id": "uuid",
+        "assigned_user_name": "Jane",
+        "opened_by_user_id": "uuid",
+        "unit_name": "Main store",
+        "department_name": "Support",
+        "category_name": "Delivery",
+        "opened_at": "2026-01-01T12:00:00Z",
+        "updated_at": "2026-01-01T13:00:00Z",
+        "reopened_count": 0,
+        "sla_breached": false
+      }
+    ],
+    "total": 120,
+    "has_more": true
+  }
+}
+```
+
+`priority` is `low`, `normal`, `high` or `urgent`. Other fields that may appear include sale data (`sale_channel`, `invoice_number`, `purchase_date`, `product_description`, `order_ref`), SLA data (`sla_response_deadline`, `sla_resolution_deadline`, `sla_breached_at`, `first_response_at`) and `closed_at`.
+
+To fetch every record, increase `page` while `has_more` is `true`.
+
+## Get a Protocol
+
+```bash
+GET /api/occurrences/{id}
+```
+
+`{id}` is the occurrence UUID, not the protocol number. To look up by number, use `GET /api/occurrences?protocol=NUMBER` and read the `id`. The response has the fields above plus `can`, the actions the key's user may take.
+
+## Protocols of a Contact
+
+```bash
+GET /api/contacts/{id}/occurrences
+```
+
+Returns `data.occurrences`, without pagination. The key's user also needs access to the contact's conversation.
+
+## History
+
+```bash
+GET /api/occurrences/{id}/history
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `limit` | integer | Events per page (default: 30, max: 100) |
+| `cursor` | string | Value of `next_cursor` from the previous page |
+| `types` | string | Comma-separated: `opened`, `note`, `reply`, `stage_change`, `assignment`, `protocol_sent`, `closed`, `forwarded`, `participant_added`, `participant_removed`, `reopened`, `scope_regularized`, `customer_notification`, `process_message_used`, `file_added`, `file_removed` |
+| `q` | string | Search the event text (max 100 characters) |
+
+Events are returned newest first, with `has_more` and `next_cursor`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "events": [
+      {
+        "id": "uuid",
+        "occurrence_id": "uuid",
+        "type": "note",
+        "content": "Customer contacted",
+        "metadata": null,
+        "created_by_id": "uuid",
+        "created_by_name": "Jane",
+        "created_at": "2026-01-01T12:00:00Z"
+      }
+    ],
+    "has_more": false,
+    "next_cursor": ""
+  }
+}
+```
+
+`GET /api/occurrences/{id}/events` returns all events at once, oldest first.
+
+When the key's user cannot read the customer conversation, `reply` and `process_message_used` events come with `redacted: true` and no content.
+
+## Summary
+
+```bash
+GET /api/occurrences/summary
+```
+
+Returns the number of visible cases per state. Accepts `team_id` and `unit_id`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "counts": { "new": 4, "in_progress": 10, "waiting_customer": 3, "resolved": 50 },
+    "total": 67
+  }
+}
+```
