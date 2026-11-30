@@ -851,6 +851,13 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 		return r
 	})
 
+	// API description (OpenAPI), for authenticated users
+	g.GET("/api/openapi.json", app.GetOpenAPISpec)
+	g.GET("/api/docs", app.GetAPIDocs)
+	g.GET("/api/docs/swagger-ui-bundle.js", app.GetAPIDocsScript)
+	g.GET("/api/docs/swagger-ui.css", app.GetAPIDocsStyle)
+	g.GET("/api/docs/init.js", app.GetAPIDocsInit)
+
 	// Current User (all authenticated users)
 	g.GET("/api/me", app.GetCurrentUser)
 	g.PUT("/api/me/settings", app.UpdateCurrentUserSettings)
