@@ -2233,8 +2233,8 @@ async function sendMediaMessage() {
       <!-- Chat Interface -->
       <template v-else>
         <!-- Chat Header -->
-        <div class="h-14 flex-shrink-0 px-4 max-md:px-2 border-b border-white/[0.08] light:border-gray-200 flex items-center justify-between bg-[#0f0f10] light:bg-white">
-          <div class="flex min-w-0 items-center gap-2">
+        <div class="h-14 flex-shrink-0 px-4 max-md:px-2 max-md:h-auto max-md:flex-wrap max-md:py-1 border-b border-white/[0.08] light:border-gray-200 flex items-center justify-between bg-[#0f0f10] light:bg-white">
+          <div class="flex min-w-0 items-center gap-2 max-md:w-full">
             <Button
               v-if="isMobile"
               variant="ghost"
@@ -2268,7 +2268,7 @@ async function sendMediaMessage() {
               </p>
             </div>
           </div>
-          <div class="flex shrink-0 items-center gap-1">
+          <div class="flex shrink-0 items-center gap-1 max-md:w-full max-md:flex-wrap max-md:justify-end">
             <CallButton
               v-if="contactsStore.currentContact?.phone_number && selectedAccount && isBusinessCallingEnabled"
               :contact-id="contactsStore.currentContact.id"
@@ -2278,7 +2278,7 @@ async function sendMediaMessage() {
             />
             <Tooltip v-if="canAssignContacts">
               <TooltipTrigger as-child>
-                <Button variant="ghost" size="icon" class="max-md:hidden h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100" :aria-label="$t('chat.assignToAgent')" @click="isAssignDialogOpen = true">
+                <Button variant="ghost" size="icon" class="h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100" :aria-label="$t('chat.assignToAgent')" @click="isAssignDialogOpen = true">
                   <UserPlus class="h-4 w-4" aria-hidden="true" />
                 </Button>
               </TooltipTrigger>
@@ -2286,7 +2286,7 @@ async function sendMediaMessage() {
             </Tooltip>
             <Tooltip v-if="activeTransferId">
               <TooltipTrigger as-child>
-                <Button variant="ghost" size="icon" class="max-md:hidden h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100" :disabled="isResuming" :aria-label="$t('chat.resumeChatbot')" @click="resumeChatbot">
+                <Button variant="ghost" size="icon" class="h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100" :disabled="isResuming" :aria-label="$t('chat.resumeChatbot')" @click="resumeChatbot">
                   <Play class="h-4 w-4" aria-hidden="true" />
                 </Button>
               </TooltipTrigger>
@@ -2377,7 +2377,7 @@ async function sendMediaMessage() {
                   variant="ghost"
                   size="icon"
                   id="info-button"
-                  class="max-md:hidden h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100"
+                  class="h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100"
                   :class="isInfoPanelOpen && 'bg-white/[0.08] text-white light:bg-gray-100 light:text-gray-900'"
                   :aria-label="$t('chat.contactInfo')"
                   :aria-pressed="isInfoPanelOpen"
