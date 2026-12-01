@@ -40,6 +40,10 @@ const router = useRouter()
 const { t } = useI18n()
 const authStore = useAuthStore()
 
+// Example URL in the usage hint points at this installation, including any base path.
+const basePath = ((window as unknown as { __BASE_PATH__?: string }).__BASE_PATH__ ?? '').replace(/\/$/, '')
+const apiExampleUrl = `${window.location.origin}${basePath}/api/contacts`
+
 const keyId = computed(() => route.params.id as string)
 const isNew = computed(() => keyId.value === 'new')
 const apiKey = ref<APIKey | null>(null)
@@ -268,7 +272,7 @@ onMounted(async () => {
           </div>
           <div class="bg-muted p-3 rounded-lg text-sm">
             <p class="font-medium mb-1">{{ $t('apiKeys.usage') }}:</p>
-            <code class="text-xs">curl -H "X-API-Key: {{ newlyCreatedKey?.key }}" https://your-api.com/api/contacts</code>
+            <code class="text-xs">curl -H "X-API-Key: {{ newlyCreatedKey?.key }}" {{ apiExampleUrl }}</code>
           </div>
         </div>
         <DialogFooter>
