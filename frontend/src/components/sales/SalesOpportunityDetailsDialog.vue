@@ -47,7 +47,7 @@ watch(() => props.open, isOpen => {
   realizedQuantity.value = o.realized_quantity != null ? String(o.realized_quantity) : ''
   invoiceNumber.value = o.invoice_number ?? ''
   orderNumber.value = o.order_number ?? ''
-})
+}, { immediate: true }) // mounted already open via v-if
 
 async function save() {
   const o = props.opportunity
