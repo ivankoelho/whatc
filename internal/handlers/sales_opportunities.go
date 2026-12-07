@@ -537,6 +537,8 @@ type updateSalesOpportunityDetailsRequest struct {
 	// opportunity is converted (see UpdateSalesOpportunityDetails).
 	RealizedValue    *float64 `json:"realized_value"`
 	RealizedQuantity *float64 `json:"realized_quantity"`
+	InvoiceNumber    *string  `json:"invoice_number"` // NF; "" clears it
+	OrderNumber      *string  `json:"order_number"`   // "" clears it
 	// NextTaskAt is an RFC 3339 instant; "" clears the task (and its note).
 	NextTaskAt   *string `json:"next_task_at"`
 	NextTaskNote *string `json:"next_task_note"`
@@ -613,7 +615,7 @@ func (a *App) UpdateSalesOpportunityDetails(r *fastglue.Request) error {
 		return nil
 	}
 
-	touchesRealized := req.RealizedValue != nil || req.RealizedQuantity != nil
+	touchesRealized := req.RealizedValue != nil || req.RealizedQuantity != nil || req.InvoiceNumber != nil || req.OrderNumber != nil
 	required := models.SalesOpportunityStatusAberta
 	switch {
 	case opp.Status == models.SalesOpportunityStatusAberta:
@@ -677,6 +679,9 @@ func (a *App) UpdateSalesOpportunityDetails(r *fastglue.Request) error {
 	if req.RealizedQuantity != nil {
 		updates["realized_quantity"] = *req.RealizedQuantity
 	}
+	if msg := addSaleDocumentUpdates(updates, req.InvoiceNumber, req.OrderNumber); msg != "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msg, nil, "")
+	}
 	if len(updates) == 0 {
 		return a.sendOpportunity(r, orgID, opp)
 	}
@@ -702,6 +707,24 @@ func (a *App) UpdateSalesOpportunityDetails(r *fastglue.Request) error {
 type convertSalesOpportunityRequest struct {
 	RealizedValue    *float64 `json:"realized_value"`
 	RealizedQuantity *float64 `json:"realized_quantity"`
+	InvoiceNumber    *string  `json:"invoice_number"`
+	OrderNumber      *string  `json:"order_number"`
+}
+
+// addSaleDocumentUpdates puts the trimmed NF and order numbers into updates;
+// returns a 400 message when one is too long.
+func addSaleDocumentUpdates(updates map[string]any, invoice, order *string) string {
+	for col, v := range map[string]*string{"invoice_number": invoice, "order_number": order} {
+		if v == nil {
+			continue
+		}
+		t := strings.TrimSpace(*v)
+		if len([]rune(t)) > 60 {
+			return col + " is limited to 60 characters"
+		}
+		updates[col] = t
+	}
+	return ""
 }
 
 // ConvertSalesOpportunity marks the opportunity converted. Manual only in
@@ -750,6 +773,9 @@ func (a *App) ConvertSalesOpportunity(r *fastglue.Request) error {
 	}
 	if req.RealizedQuantity != nil {
 		updates["realized_quantity"] = *req.RealizedQuantity
+	}
+	if msg := addSaleDocumentUpdates(updates, req.InvoiceNumber, req.OrderNumber); msg != "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msg, nil, "")
 	}
 	result := a.DB.Model(&models.SalesOpportunity{}).
 		Where("id = ? AND status = ?", opp.ID, models.SalesOpportunityStatusAberta).
