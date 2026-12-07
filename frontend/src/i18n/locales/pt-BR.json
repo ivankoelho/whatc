@@ -4808,6 +4808,8 @@
     "realizedLabel": "Realizado",
     "realizedValue": "Valor realizado",
     "realizedQuantity": "Quantidade realizada",
+    "invoiceNumber": "NF (nota fiscal)",
+    "orderNumber": "Nº do pedido",
     "realizedValueX2Note": "Quando o X2 tem o pedido, o total dele substitui este valor.",
     "editDetails": "Editar detalhes",
     "editEstimatedDesc": "A expectativa comercial desta oportunidade.",

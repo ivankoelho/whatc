@@ -1998,6 +1998,8 @@ export interface SalesOpportunity {
   unit_of_measure?: 'UN' | 'M' | 'M2' | 'KG' | 'PCT' | 'CX'
   // What actually happened. realized_value is overwritten by X2 when the order is reconciled.
   realized_value?: number
+  invoice_number?: string
+  order_number?: string
   realized_quantity?: number
   direcionamento?: SalesDirecionamento
   conversion_source?: SalesConversionSource
@@ -2076,7 +2078,7 @@ export const salesOpportunitiesService = {
     api.put<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/stage`, { stage }),
   changeDirecionamento: (id: string, direcionamento: SalesDirecionamento) =>
     api.put<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/direcionamento`, { direcionamento }),
-  updateDetails: (id: string, details: { interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string; realized_value?: number; realized_quantity?: number; next_task_at?: string; next_task_note?: string }) =>
+  updateDetails: (id: string, details: { interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string; realized_value?: number; realized_quantity?: number; invoice_number?: string; order_number?: string; next_task_at?: string; next_task_note?: string }) =>
     api.put<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/details`, details),
   convert: (id: string, realized?: { realized_value?: number; realized_quantity?: number }) =>
     api.post<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/convert`, realized),

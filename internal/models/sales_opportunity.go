@@ -171,6 +171,12 @@ type SalesOpportunity struct {
 	// User.XProcessSellerCode already carries an explicit column tag; match
 	// it here instead of letting AutoMigrate create yet another
 	// differently-named column for the same "xprocess" concept.
+	// InvoiceNumber (NF) and OrderNumber are typed by the agent on a converted
+	// sale, both optional. OrderNumber is free text, separate from
+	// XProcessNumPedido, which only mirrors the X2 link.
+	InvoiceNumber string `gorm:"size:60" json:"invoice_number,omitempty"`
+	OrderNumber   string `gorm:"size:60" json:"order_number,omitempty"`
+
 	XProcessNumPedido *string `gorm:"column:xprocess_num_pedido;size:20" json:"xprocess_num_pedido,omitempty"`
 	XProcessDocumento *string `gorm:"column:xprocess_documento;size:14" json:"xprocess_documento,omitempty"`
 
