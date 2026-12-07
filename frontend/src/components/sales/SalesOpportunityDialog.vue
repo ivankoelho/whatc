@@ -66,6 +66,8 @@ const estimatedValue = ref('')
 const unit = ref<string>(NONE)
 const realizedValue = ref('')
 const realizedQuantity = ref('')
+const invoiceNumber = ref('')
+const orderNumber = ref('')
 // The next task: a date/time (the value of a datetime-local input, in the viewer's zone) and a short note.
 const taskAt = ref('')
 const taskNote = ref('')
@@ -92,6 +94,8 @@ function fill() {
   unit.value = o.unit_of_measure || NONE
   realizedValue.value = formatMoneyInput(o.realized_value)
   realizedQuantity.value = o.realized_quantity != null ? String(o.realized_quantity) : ''
+  invoiceNumber.value = o.invoice_number ?? ''
+  orderNumber.value = o.order_number ?? ''
 }
 
 async function loadEvents() {
@@ -132,6 +136,8 @@ async function save() {
     if (Number.isNaN(rv) || Number.isNaN(rq)) { toast.error(t('sales.quantityInvalid')); return }
     if (rv !== undefined && rv !== o.realized_value) details.realized_value = rv
     if (rq !== undefined && rq !== o.realized_quantity) details.realized_quantity = rq
+    if (invoiceNumber.value.trim() !== (o.invoice_number ?? '')) details.invoice_number = invoiceNumber.value.trim()
+    if (orderNumber.value.trim() !== (o.order_number ?? '')) details.order_number = orderNumber.value.trim()
   } else if (isOpen.value) {
     const eq = parseDecimalInput(estimatedQuantity.value)
     const ev = parseDecimalInput(estimatedValue.value)
@@ -303,6 +309,14 @@ function resolve(kind: 'convert' | 'lose') {
           <div class="space-y-1.5">
             <Label>{{ $t('sales.realizedQuantity') }}<span v-if="opportunity.unit_of_measure"> ({{ opportunity.unit_of_measure }})</span></Label>
             <Input v-model="realizedQuantity" data-testid="dialog-realized-quantity" type="text" inputmode="decimal" placeholder="0" />
+          </div>
+          <div class="space-y-1.5">
+            <Label>{{ $t('sales.invoiceNumber') }}</Label>
+            <Input v-model="invoiceNumber" data-testid="dialog-invoice-number" maxlength="60" />
+          </div>
+          <div class="space-y-1.5">
+            <Label>{{ $t('sales.orderNumber') }}</Label>
+            <Input v-model="orderNumber" data-testid="dialog-order-number" maxlength="60" />
           </div>
         </div>
 

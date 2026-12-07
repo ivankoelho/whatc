@@ -4819,6 +4819,8 @@
     "realizedLabel": "Realized",
     "realizedValue": "Realized value",
     "realizedQuantity": "Realized quantity",
+    "invoiceNumber": "Invoice number (NF)",
+    "orderNumber": "Order number",
     "realizedValueX2Note": "When X2 has the order, its total replaces this value.",
     "editDetails": "Edit details",
     "editEstimatedDesc": "The commercial expectation for this opportunity.",

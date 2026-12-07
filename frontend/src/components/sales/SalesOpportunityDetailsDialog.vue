@@ -33,6 +33,8 @@ const estimatedValue = ref('')
 const unit = ref<string>(NONE)
 const realizedValue = ref('')
 const realizedQuantity = ref('')
+const invoiceNumber = ref('')
+const orderNumber = ref('')
 const saving = ref(false)
 
 watch(() => props.open, isOpen => {
@@ -43,6 +45,8 @@ watch(() => props.open, isOpen => {
   unit.value = o.unit_of_measure || NONE
   realizedValue.value = formatMoneyInput(o.realized_value)
   realizedQuantity.value = o.realized_quantity != null ? String(o.realized_quantity) : ''
+  invoiceNumber.value = o.invoice_number ?? ''
+  orderNumber.value = o.order_number ?? ''
 })
 
 async function save() {
@@ -58,6 +62,8 @@ async function save() {
     }
     if (rv !== undefined && rv !== o.realized_value) details.realized_value = rv
     if (rq !== undefined && rq !== o.realized_quantity) details.realized_quantity = rq
+    if (invoiceNumber.value.trim() !== (o.invoice_number ?? '')) details.invoice_number = invoiceNumber.value.trim()
+    if (orderNumber.value.trim() !== (o.order_number ?? '')) details.order_number = orderNumber.value.trim()
   } else {
     const eq = parseDecimalInput(estimatedQuantity.value)
     const ev = parseDecimalInput(estimatedValue.value)
@@ -131,6 +137,14 @@ async function save() {
         <div class="space-y-2">
           <Label>{{ $t('sales.realizedQuantity') }}<span v-if="opportunity.unit_of_measure"> ({{ opportunity.unit_of_measure }})</span></Label>
           <Input v-model="realizedQuantity" data-testid="sales-details-realized-quantity" type="text" inputmode="decimal" placeholder="0" />
+        </div>
+        <div class="space-y-2">
+          <Label>{{ $t('sales.invoiceNumber') }}</Label>
+          <Input v-model="invoiceNumber" data-testid="sales-details-invoice-number" maxlength="60" />
+        </div>
+        <div class="space-y-2">
+          <Label>{{ $t('sales.orderNumber') }}</Label>
+          <Input v-model="orderNumber" data-testid="sales-details-order-number" maxlength="60" />
         </div>
       </div>
 
