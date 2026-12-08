@@ -10,8 +10,8 @@ import (
 	"github.com/valyala/fasthttp"
 )
 
-// CRM etapa 1: the sales handlers still write only the legacy enum; the DB triggers must keep
-// stage_id and the events' stage ids/names in step through the real handler paths.
+// CRM: stage_id and the events' stage ids/names stay in step with the legacy enum through the real handler
+// paths (etapa 1 by DB triggers; since etapa 3 the handlers write both and the triggers cover any other path).
 func TestCRMStageSync_ThroughSalesHandlers(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB) // seeds the CRM default pipeline
@@ -32,7 +32,7 @@ func TestCRMStageSync_ThroughSalesHandlers(t *testing.T) {
 
 	var opp models.SalesOpportunity
 	require.NoError(t, app.DB.Where("contact_id = ?", contact.ID).First(&opp).Error)
-	require.NotNil(t, opp.StageID, "create handler: trigger fills stage_id")
+	require.NotNil(t, opp.StageID, "create handler: first stage of the pipeline")
 	assert.Equal(t, stages[0].ID, *opp.StageID)
 
 	// move through the handler
@@ -45,7 +45,7 @@ func TestCRMStageSync_ThroughSalesHandlers(t *testing.T) {
 	require.NoError(t, app.DB.First(&opp, "id = ?", opp.ID).Error)
 	assert.Equal(t, models.SalesOpportunityStageAbrirOrcamento, opp.Stage, "enum still written")
 	require.NotNil(t, opp.StageID)
-	assert.Equal(t, stages[1].ID, *opp.StageID, "stage handler: trigger moves stage_id")
+	assert.Equal(t, stages[1].ID, *opp.StageID, "stage handler moves stage_id")
 
 	var ev models.SalesOpportunityEvent
 	require.NoError(t, app.DB.Where("sales_opportunity_id = ? AND type = ?", opp.ID, models.SalesOpportunityEventStageChanged).First(&ev).Error)

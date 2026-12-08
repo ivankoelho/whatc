@@ -106,7 +106,7 @@ const (
 	SalesOpportunityEventRetriggered           SalesOpportunityEventType = "retriggered"
 	// XProcessLinked: the discovery job linked an X2 order to an already converted
 	// opportunity (the link row says why).
-	SalesOpportunityEventXProcessLinked        SalesOpportunityEventType = "xprocess_linked"
+	SalesOpportunityEventXProcessLinked SalesOpportunityEventType = "xprocess_linked"
 )
 
 type SalesOpportunityEventSource string
@@ -137,14 +137,14 @@ type SalesOpportunity struct {
 	// later never moves this opportunity (spec §3).
 	AssignedUserID *uuid.UUID `gorm:"type:uuid;index" json:"assigned_user_id,omitempty"`
 
-	Stage  SalesOpportunityStage  `gorm:"size:20;not null;default:'potencial'" json:"stage"`
-	// StageID is the CRM pipeline stage (crm_stages). Kept in step with Stage by a DB trigger
-	// until the handlers write it (CRM plano, etapa 3); not exposed in the API before then.
-	StageID *uuid.UUID `gorm:"type:uuid;index" json:"-"`
-	Status SalesOpportunityStatus `gorm:"size:20;not null;default:'aberta'" json:"status"`
+	Stage SalesOpportunityStage `gorm:"size:20;not null;default:'potencial'" json:"stage"`
+	// StageID is the CRM pipeline stage (crm_stages). The sales handlers write it together with Stage
+	// (CRM etapa 3); a DB trigger still keeps it in step for any path that writes only the enum.
+	StageID *uuid.UUID             `gorm:"type:uuid;index" json:"stage_id,omitempty"`
+	Status  SalesOpportunityStatus `gorm:"size:20;not null;default:'aberta'" json:"status"`
 
-	Interest          string   `gorm:"type:text" json:"interest,omitempty"`
-	EstimatedValue    *float64 `gorm:"type:numeric" json:"estimated_value,omitempty"`
+	Interest       string   `gorm:"type:text" json:"interest,omitempty"`
+	EstimatedValue *float64 `gorm:"type:numeric" json:"estimated_value,omitempty"`
 	// Quantities are numeric(14,3): metres, m² and kg are fractional. 3 decimals is
 	// the stored precision, and handlers reject finer input instead of rounding it.
 	// estimated_* is the commercial expectation; realized_* is what actually
@@ -226,19 +226,20 @@ func (SalesOpportunity) TableName() string { return "sales_opportunities" }
 
 type SalesOpportunityEvent struct {
 	BaseModel
-	OrganizationID     uuid.UUID                   `gorm:"type:uuid;index;not null" json:"organization_id"`
-	SalesOpportunityID uuid.UUID                   `gorm:"type:uuid;index;not null" json:"sales_opportunity_id"`
-	Type               SalesOpportunityEventType   `gorm:"size:30;not null" json:"type"`
-	FromStage          *SalesOpportunityStage      `gorm:"size:20" json:"from_stage,omitempty"`
-	ToStage            *SalesOpportunityStage      `gorm:"size:20" json:"to_stage,omitempty"`
+	OrganizationID     uuid.UUID                 `gorm:"type:uuid;index;not null" json:"organization_id"`
+	SalesOpportunityID uuid.UUID                 `gorm:"type:uuid;index;not null" json:"sales_opportunity_id"`
+	Type               SalesOpportunityEventType `gorm:"size:30;not null" json:"type"`
+	FromStage          *SalesOpportunityStage    `gorm:"size:20" json:"from_stage,omitempty"`
+	ToStage            *SalesOpportunityStage    `gorm:"size:20" json:"to_stage,omitempty"`
 	// CRM stage ids and the stage name at the time of the event: renaming or deleting a
-	// stage never rewrites history. Filled by a DB trigger from the legacy fields for now.
-	FromStageID   *uuid.UUID `gorm:"type:uuid" json:"-"`
-	ToStageID     *uuid.UUID `gorm:"type:uuid" json:"-"`
-	FromStageName *string    `gorm:"size:100" json:"-"`
-	ToStageName   *string    `gorm:"size:100" json:"-"`
-	Source             SalesOpportunityEventSource `gorm:"size:20;not null" json:"source"`
-	CreatedByID        *uuid.UUID                  `gorm:"type:uuid" json:"created_by_id,omitempty"` // nil = system
+	// stage never rewrites history. A DB trigger fills the ids from the legacy fields when absent, and the
+	// names from the ids.
+	FromStageID   *uuid.UUID                  `gorm:"type:uuid" json:"from_stage_id,omitempty"`
+	ToStageID     *uuid.UUID                  `gorm:"type:uuid" json:"to_stage_id,omitempty"`
+	FromStageName *string                     `gorm:"size:100" json:"from_stage_name,omitempty"`
+	ToStageName   *string                     `gorm:"size:100" json:"to_stage_name,omitempty"`
+	Source        SalesOpportunityEventSource `gorm:"size:20;not null" json:"source"`
+	CreatedByID   *uuid.UUID                  `gorm:"type:uuid" json:"created_by_id,omitempty"` // nil = system
 
 	CreatedBy *User `gorm:"foreignKey:CreatedByID" json:"created_by,omitempty"`
 }
