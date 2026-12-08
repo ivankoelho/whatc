@@ -140,21 +140,19 @@ defineExpose({ refresh: loadAll })
         :aria-label="col.stage.name"
       >
         <!-- Stage arrow: the stage colour, its name, how many open deals and their value (Kommo/Bitrix funnel). -->
+        <!-- Name and value on the left, the counter centred on the arrow's height (pr clears the tip). -->
         <header
           data-testid="stage-header"
-          class="crm-stage-arrow shrink-0 px-3 py-2"
-          :style="{
-            backgroundColor: `color-mix(in srgb, ${col.stage.color} 22%, hsl(var(--card)))`,
-            boxShadow: `inset 0 -3px 0 ${col.stage.color}`,
-          }"
+          class="crm-stage-arrow flex shrink-0 items-center gap-2 py-2 pl-3 pr-6"
+          :style="{ backgroundColor: `color-mix(in srgb, ${col.stage.color} 28%, hsl(var(--card)))` }"
         >
-          <div class="flex items-center justify-between gap-2 pr-3">
+          <div class="min-w-0 flex-1">
             <h3 class="truncate text-[13px] font-semibold text-foreground" :title="col.stage.name">{{ col.stage.name }}</h3>
-            <span data-testid="stage-count" class="min-w-[24px] rounded-full bg-card/80 px-2 py-0.5 text-center text-xs font-semibold tabular-nums text-foreground">
-              {{ totalsOf(col.stage.id).count }}
-            </span>
+            <p data-testid="stage-value" class="mt-0.5 text-xs tabular-nums text-muted-foreground">{{ formatCurrency(totalsOf(col.stage.id).value) }}</p>
           </div>
-          <p data-testid="stage-value" class="mt-0.5 text-xs tabular-nums text-muted-foreground">{{ formatCurrency(totalsOf(col.stage.id).value) }}</p>
+          <span data-testid="stage-count" class="min-w-[24px] shrink-0 rounded-full bg-card/80 px-2 py-0.5 text-center text-xs font-semibold tabular-nums text-foreground">
+            {{ totalsOf(col.stage.id).count }}
+          </span>
         </header>
 
         <div class="flex min-h-24 flex-1 flex-col gap-2 overflow-y-auto rounded-xl bg-muted/50 p-2">
