@@ -87,6 +87,20 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 	}
 
 	txErr := a.DB.Transaction(func(tx *gorm.DB) error {
+		if opp.StageID != nil {
+			err := lockLiveStage(tx, *opp.StageID)
+			if errors.Is(err, gorm.ErrRecordNotFound) { // the first stage was deleted meanwhile: take the new first one
+				stages, serr := defaultPipelineStages(tx, contact.OrganizationID)
+				if serr != nil || len(stages) == 0 {
+					return errors.Join(err, serr)
+				}
+				opp.StageID, opp.Stage = &stages[0].ID, legacyStageFor(stages, stages[0].ID)
+				err = lockLiveStage(tx, stages[0].ID)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		number, err := a.nextOpportunityNumber(tx, contact.OrganizationID, time.Now())
 		if err != nil {
 			return err
@@ -466,8 +480,20 @@ func (a *App) ChangeSalesOpportunityStage(r *fastglue.Request) error {
 	// event are written together or not at all. stage and stage_id go in the same UPDATE, so they never diverge.
 	errNotOpen := errors.New("not open")
 	errNeedsDirecionamento := errors.New("direcionamento required")
+	errStageGone := errors.New("stage deleted")
 	noop := false
 	txErr := a.DB.Transaction(func(tx *gorm.DB) error {
+		// The target stage before the deal (lock order of DeleteCRMStage): a stage deleted meanwhile is refused.
+		if err := lockLiveStage(tx, target.ID); errors.Is(err, gorm.ErrRecordNotFound) {
+			return errStageGone
+		} else if err != nil {
+			return err
+		}
+		// Re-read under the lock: a delete that just committed may have moved a legacy key.
+		stages, err := pipelineStages(tx, orgID, target.PipelineID)
+		if err != nil {
+			return err
+		}
 		var cur models.SalesOpportunity
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Select("id", "status", "stage", "stage_id", "direcionamento").
@@ -502,6 +528,8 @@ func (a *App) ChangeSalesOpportunityStage(r *fastglue.Request) error {
 	switch {
 	case errors.Is(txErr, errNotOpen):
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Only open opportunities can change stage", nil, "")
+	case errors.Is(txErr, errStageGone):
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid stage", nil, "")
 	case errors.Is(txErr, errNeedsDirecionamento):
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "direcionamento is required before entering this stage", nil, "")
 	case txErr != nil:

@@ -115,6 +115,8 @@ const (
 	SalesOpportunityEventSourceManual   SalesOpportunityEventSource = "manual"
 	SalesOpportunityEventSourceXProcess SalesOpportunityEventSource = "xprocess"
 	SalesOpportunityEventSourceSystem   SalesOpportunityEventSource = "system"
+	// A deal moved because its stage was deleted (CRM etapa 4).
+	SalesOpportunityEventSourceStageDeleted SalesOpportunityEventSource = "stage_deleted"
 )
 
 // SalesOpportunity is the funnel entry created automatically when a customer

@@ -4,7 +4,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+// lockLiveStage share-locks a live stage. Deleting a stage takes it FOR UPDATE (crm_stages.go), so a deal entering
+// it either waits for the delete and then finds it gone (gorm.ErrRecordNotFound), or holds the delete off until the
+// deal is committed, when the delete moves it on. Lock the stage before the deal row: same order as the delete.
+func lockLiveStage(tx *gorm.DB, stageID uuid.UUID) error {
+	var s models.CRMStage
+	return tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").Where("id = ?", stageID).First(&s).Error
+}
 
 // pipelineStages returns a pipeline's live stages in board order.
 func pipelineStages(db *gorm.DB, orgID, pipelineID uuid.UUID) ([]models.CRMStage, error) {
