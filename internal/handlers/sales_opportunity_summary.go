@@ -19,8 +19,28 @@ func (a *App) GetSalesOpportunitiesSummary(r *fastglue.Request) error {
 		return nil
 	}
 
+	// pipeline_id (CRM board, etapa 5) narrows every number to that pipeline's stages and adds the per-stage
+	// totals of its columns. Without it the response is exactly the old one.
+	var inPipeline *gorm.DB
+	if raw := string(r.RequestCtx.QueryArgs().Peek("pipeline_id")); raw != "" {
+		pipelineID, perr := uuid.Parse(raw)
+		if perr != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid pipeline_id", nil, "")
+		}
+		var p models.CRMPipeline
+		if err := a.DB.Where("id = ? AND organization_id = ?", pipelineID, orgID).First(&p).Error; err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Pipeline not found", nil, "")
+		}
+		inPipeline = a.DB.Model(&models.CRMStage{}).Select("id").Where("pipeline_id = ?", p.ID)
+	}
+
+	// The same scope and filters as the list (visibleSalesOpportunities + filterSalesOpportunities): a column's
+	// count and sum always match the cards the list gives that column.
 	base := func() *gorm.DB {
 		q := a.DB.Model(&models.SalesOpportunity{}).Where("sales_opportunities.organization_id = ?", orgID)
+		if inPipeline != nil {
+			q = q.Where("sales_opportunities.stage_id IN (?)", inPipeline)
+		}
 		return filterSalesOpportunities(a.visibleSalesOpportunities(q, userID, orgID), a.DB, r)
 	}
 
@@ -74,7 +94,7 @@ func (a *App) GetSalesOpportunitiesSummary(r *fastglue.Request) error {
 		conversionRate = float64(converted.Count) / float64(closed) * 100
 	}
 
-	return r.SendEnvelope(map[string]any{
+	out := map[string]any{
 		"total":              total,
 		"abertas":            open.Count,
 		"potencial":          potencial,
@@ -86,7 +106,23 @@ func (a *App) GetSalesOpportunitiesSummary(r *fastglue.Request) error {
 		"valor_prospecto":    open.Value,
 		"valor_convertido":   converted.Value,
 		"valor_perdido":      lost.Value,
-	})
+	}
+	if inPipeline != nil {
+		type stageTotal struct {
+			StageID uuid.UUID `json:"stage_id"`
+			Count   int64     `json:"count"`
+			Value   float64   `json:"value"`
+		}
+		stages := []stageTotal{}
+		if err := base().Where("sales_opportunities.status = ?", models.SalesOpportunityStatusAberta).
+			Select("sales_opportunities.stage_id AS stage_id, COUNT(*) AS count, COALESCE(SUM(sales_opportunities.estimated_value), 0) AS value").
+			Group("sales_opportunities.stage_id").Scan(&stages).Error; err != nil {
+			a.Log.Error("Failed to summarize sales opportunities by stage", "error", err)
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to summarize sales opportunities", nil, "")
+		}
+		out["stages"] = stages
+	}
+	return r.SendEnvelope(out)
 }
 
 // GetSalesOpportunitiesScope tells the sales screen what the caller may see
