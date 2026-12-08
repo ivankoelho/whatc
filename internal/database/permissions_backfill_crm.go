@@ -19,10 +19,11 @@ import (
 //     supervisors and sellers do not manage stages)
 //   - crm.pipelines:write     ← the system "admin" role only
 //
-// Purely additive: never revokes. Idempotent per organization: an organization where any live role already
-// holds any crm.* permission is skipped whole, so an admin who later revokes one is not re-granted at boot.
-// The two commercial presets (gerente_comercial, consulta_comercial) are left out of that guard: they are seeded
-// with crm.* by RunMigrationWithProgress, which runs before the backfills.
+// Purely additive: never revokes. Idempotent per organization: an organization where any live SYSTEM role
+// (admin, manager, agent) already holds any crm.* permission is skipped whole, so a later revocation is not
+// re-granted at boot. Only system roles mark the organization as migrated: every boot recreates the presets an
+// organization is missing (SeedTeamProfilesForOrg) before this backfill, already carrying crm.*, and counting them
+// would skip an existing organization whole. System roles are never recreated for an existing organization.
 // The guard lives inside the single INSERT, so the statement's snapshot does not see its own rows.
 func BackfillCRMStagePermissions(db *gorm.DB, lo logf.Logger) error {
 	var seeded int64
@@ -43,12 +44,8 @@ func BackfillCRMStagePermissions(db *gorm.DB, lo logf.Logger) error {
 				SELECT 1 FROM custom_roles r
 				JOIN role_permissions rp ON rp.custom_role_id = r.id
 				JOIN permissions p ON p.id = rp.permission_id
-				WHERE r.organization_id = o.id AND r.deleted_at IS NULL
-				  AND p.resource IN ('crm.stages', 'crm.pipelines')
-				  -- the two commercial presets are born with crm.* and are seeded at boot BEFORE this
-				  -- backfill runs: counting them would skip every existing organization whole.
-				  AND r.profile_key IS DISTINCT FROM 'gerente_comercial'
-				  AND r.profile_key IS DISTINCT FROM 'consulta_comercial')
+				WHERE r.organization_id = o.id AND r.deleted_at IS NULL AND r.is_system
+				  AND p.resource IN ('crm.stages', 'crm.pipelines'))
 		),
 		has AS (
 			SELECT r.id AS role_id, r.is_system, r.name,

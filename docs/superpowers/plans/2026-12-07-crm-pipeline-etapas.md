@@ -69,8 +69,9 @@ Implementação (2026-12-08, branch `feature/crm-etapa2-permissoes` sobre `featu
   SAC, Logística e Jurídico não recebem `crm.*`; a base de agente dos presets remove `crm.*`.
 - Backfill `BackfillCRMStagePermissions` (boot, aditivo, uma vez por organização):
   read ← `sales_opportunities:read`; write/delete ← `sales_opportunities:read` E `settings.general:write`
-  (gestor e admin; supervisores não); `crm.pipelines:write` ← só o admin de sistema. Os dois presets novos
-  ficam fora da guarda "organização já migrada", porque são semeados antes do backfill no boot.
+  (gestor e admin; supervisores não); `crm.pipelines:write` ← só o admin de sistema. A guarda "organização
+  já migrada" olha **só as funções de sistema** (admin, manager, agent): o boot recria antes do backfill os
+  presets que faltam, já com `crm.*`, e contá-los pularia a organização inteira (revisão R5, 2026-12-08).
 - Ler etapas pela API (etapa 4) exigirá `sales_opportunities:read`; `crm.stages:read` governa a tela de
   configuração, como em `occurrences.stages`.
 
