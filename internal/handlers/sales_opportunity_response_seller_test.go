@@ -74,3 +74,27 @@ func TestSalesOpportunityActions_AnswerWithSellerAndContact(t *testing.T) {
 	require.NoError(t, f.app.DB.First(&got, "id = ?", opp.ID).Error)
 	assert.Equal(t, f.agent.ID, *got.AssignedUserID)
 }
+
+// The opportunity detail (GET) answers with the seller too, in the same shape as the list and the write actions.
+func TestGetSalesOpportunity_AnswersWithSeller(t *testing.T) {
+	f := newCRMFixture(t)
+	require.NoError(t, f.app.DB.Model(f.agent).Update("full_name", "Vendedora Teste").Error)
+	opp := f.create(t)
+
+	req := testutil.NewGETRequest(t)
+	testutil.SetAuthContext(req, f.org.ID, f.agent.ID)
+	req.RequestCtx.SetUserValue("id", opp.ID.String())
+	require.NoError(t, f.app.GetSalesOpportunity(req))
+	require.Equal(t, fasthttp.StatusOK, req.RequestCtx.Response.StatusCode())
+	var env struct {
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(req.RequestCtx.Response.Body(), &env))
+	seller, _ := env.Data["assigned_user"].(map[string]any)
+	require.NotNil(t, seller, "assigned_user missing from the detail")
+	assert.Equal(t, "Vendedora Teste", seller["full_name"])
+	assert.Empty(t, seller["email"], "only id and full_name are read: no e-mail leaves")
+	contact, _ := env.Data["contact"].(map[string]any)
+	require.NotNil(t, contact)
+	assert.Equal(t, f.contact.ID.String(), contact["id"])
+}

@@ -403,10 +403,7 @@ func (a *App) GetSalesOpportunity(r *fastglue.Request) error {
 	if err != nil {
 		return nil
 	}
-	one := []models.SalesOpportunity{*opp}
-	a.enrichOpportunities(orgID, one)
-	*opp = one[0]
-	return r.SendEnvelope(opp)
+	return a.sendOpportunity(r, orgID, opp)
 }
 
 type changeSalesOpportunityStageRequest struct {
