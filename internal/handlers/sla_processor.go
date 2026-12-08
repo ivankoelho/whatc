@@ -15,6 +15,9 @@ type SLAProcessor struct {
 	app      *App
 	interval time.Duration
 	stopCh   chan struct{}
+	// taskAlertsPrimed turns true after the first successful overdue-task pass: that pass records the backlog
+	// silently, the next ones push.
+	taskAlertsPrimed bool
 }
 
 // NewSLAProcessor creates a new SLA processor
@@ -60,6 +63,9 @@ func (p *SLAProcessor) Stop() {
 func (p *SLAProcessor) processStaleTransfers() {
 	now := time.Now()
 
+	// Overdue-task alerts run for every organization, outside the SLA switches below.
+	p.raiseTaskAlerts(now)
+
 	// Get all organizations with SLA enabled (use cache)
 	settings, err := p.app.getSLAEnabledSettingsCached()
 	if err != nil {
@@ -70,6 +76,17 @@ func (p *SLAProcessor) processStaleTransfers() {
 	for _, s := range settings {
 		p.processOrganizationSLA(s, now)
 	}
+}
+
+// raiseTaskAlerts runs the overdue-task pass: silent until it has succeeded once (see sales_task_alerts.go).
+func (p *SLAProcessor) raiseTaskAlerts(now time.Time) (created, pushed int) {
+	created, pushed, err := p.app.raiseSalesTaskAlerts(now, p.taskAlertsPrimed)
+	if err != nil {
+		p.app.Log.Error("Failed to raise sales task alerts", "error", err)
+		return 0, 0
+	}
+	p.taskAlertsPrimed = true
+	return created, pushed
 }
 
 // processOrganizationSLA processes SLA for a single organization

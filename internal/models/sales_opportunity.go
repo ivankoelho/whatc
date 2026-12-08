@@ -257,3 +257,18 @@ type SalesOpportunityCounter struct {
 }
 
 func (SalesOpportunityCounter) TableName() string { return "sales_opportunity_counters" }
+
+// SalesTaskAlert tells a seller that the next task of one of their open opportunities is overdue. One per
+// (opportunity, seller, due time): rescheduling the task gives a new alert, and a seller who takes the
+// opportunity over gets their own.
+type SalesTaskAlert struct {
+	BaseModel
+	OrganizationID     uuid.UUID  `gorm:"type:uuid;index;not null" json:"organization_id"`
+	UserID             uuid.UUID  `gorm:"type:uuid;not null;uniqueIndex:idx_sales_task_alert_once,priority:2;index:idx_sales_task_alert_user,priority:1" json:"user_id"`
+	SalesOpportunityID uuid.UUID  `gorm:"type:uuid;not null;uniqueIndex:idx_sales_task_alert_once,priority:1" json:"sales_opportunity_id"`
+	TaskAt             time.Time  `gorm:"not null;uniqueIndex:idx_sales_task_alert_once,priority:3" json:"task_at"`
+	SeenAt             *time.Time `json:"seen_at,omitempty"`
+	DismissedAt        *time.Time `gorm:"index:idx_sales_task_alert_user,priority:2" json:"dismissed_at,omitempty"`
+}
+
+func (SalesTaskAlert) TableName() string { return "sales_task_alerts" }

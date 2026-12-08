@@ -1,4 +1,8 @@
 {
+  "notifications": {
+    "title": "Notifications",
+    "empty": "No notifications"
+  },
   "dateRange": {
     "selectRange": "Date Range",
     "today": "Today",
@@ -4847,6 +4851,11 @@
     "nextTaskNote": "What to do",
     "nextTaskNotePlaceholder": "E.g. call back with the quote",
     "taskOverdue": "Task overdue",
+    "taskAlert": {
+      "title": "Task overdue",
+      "noNote": "No description",
+      "open": "Open"
+    },
     "quickTaskOverdue": "Task overdue",
     "seller": "Owner",
     "openedAt": "Opened",

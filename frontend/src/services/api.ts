@@ -566,6 +566,26 @@ export interface OccurrenceAlert {
   actor_name?: string
 }
 
+/** An overdue next task of one of the caller's open opportunities (header bell). */
+export interface SalesTaskAlert {
+  id: string
+  created_at: string
+  seen_at?: string
+  sales_opportunity_id: string
+  opportunity_number: string
+  contact_name: string
+  task_at: string
+  task_note: string
+}
+
+export const salesTaskAlertsService = {
+  list: () => api.get<ApiEnvelope<{ alerts: SalesTaskAlert[]; unseen: number }>>('/sales-task-alerts'),
+  markSeen: () => api.put('/sales-task-alerts/seen'),
+  markOneSeen: (id: string) => api.put(`/sales-task-alerts/${id}/seen`),
+  dismiss: (id: string) => api.put(`/sales-task-alerts/${id}/dismiss`),
+  dismissAll: () => api.put('/sales-task-alerts/dismiss-all'),
+}
+
 export const occurrenceAlertsService = {
   list: () => api.get<ApiEnvelope<{ alerts: OccurrenceAlert[]; unseen: number }>>('/occurrence-alerts'),
   markSeen: () => api.put('/occurrence-alerts/seen'),

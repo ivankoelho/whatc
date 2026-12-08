@@ -57,6 +57,8 @@ const (
 	TypeOccurrenceChanged      = "occurrence_changed"
 	// TypeOccurrenceAlert tells a client to refetch its protocol alerts
 	TypeOccurrenceAlert = "occurrence_alert"
+	// TypeSalesTaskAlert tells a seller that a next task became overdue (payload: the new alerts)
+	TypeSalesTaskAlert = "sales_task_alert"
 	TypeOccurrenceEventCreated = "occurrence_event_created"
 
 	// Conversation note types
