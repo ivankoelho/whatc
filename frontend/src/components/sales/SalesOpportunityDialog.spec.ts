@@ -133,6 +133,19 @@ describe('SalesOpportunityDialog', () => {
     expect(w.emitted('lose')).toHaveLength(1)
   })
 
+  it('on the CRM board, the stage decides: a stage that requires direcionamento closes deals, whatever the legacy enum', async () => {
+    let w = mountIt(base({ stage: 'direcionada' }))
+    await w.setProps({ requiresDirecionamento: false })
+    await openIt(w)
+    expect(w.find('[data-testid="dialog-convert"]').exists()).toBe(false)
+
+    w = mountIt(base({ stage: 'potencial' }))
+    await w.setProps({ requiresDirecionamento: true })
+    await openIt(w)
+    expect(w.find('[data-testid="dialog-convert"]').exists()).toBe(true)
+    expect(w.find('[data-testid="dialog-lose"]').exists()).toBe(true)
+  })
+
   it('hides the X2 order field when the organization has no X2 integration', async () => {
     let w = mountIt(base())
     await openIt(w)

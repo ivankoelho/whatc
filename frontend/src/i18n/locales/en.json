@@ -6,7 +6,12 @@
     "indicatorValue": "In negotiation",
     "indicatorConversion": "Conversion in period",
     "columnEmpty": "No deals",
-    "loadFailed": "Could not load the deals"
+    "loadFailed": "Could not load the deals",
+    "dropWon": "Won",
+    "dropLost": "Lost",
+    "confirmWonTitle": "Mark the deal as won?",
+    "confirmWonDescription": "The deal {name} will be marked as won and leave the board.",
+    "confirmWon": "Mark as won"
   },
   "notifications": {
     "title": "Notifications",

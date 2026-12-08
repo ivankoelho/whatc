@@ -6,7 +6,12 @@
     "indicatorValue": "Em negociação",
     "indicatorConversion": "Conversão no período",
     "columnEmpty": "Nenhum negócio",
-    "loadFailed": "Não foi possível carregar os negócios"
+    "loadFailed": "Não foi possível carregar os negócios",
+    "dropWon": "Ganho",
+    "dropLost": "Perdido",
+    "confirmWonTitle": "Marcar negócio como ganho?",
+    "confirmWonDescription": "O negócio {name} será marcado como ganho e sairá do quadro.",
+    "confirmWon": "Marcar como ganho"
   },
   "notifications": {
     "title": "Notificações",

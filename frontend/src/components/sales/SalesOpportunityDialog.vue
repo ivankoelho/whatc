@@ -22,7 +22,11 @@ import MoneyInput from '@/components/sales/MoneyInput.vue'
 import XProcessLinkForm from '@/components/sales/XProcessLinkForm.vue'
 import { Loader2, MessageCircle, CalendarClock, Megaphone, Sparkles, AlertTriangle } from 'lucide-vue-next'
 
-const props = defineProps<{ open: boolean; opportunity: SalesOpportunity }>()
+// requiresDirecionamento: whether the deal's CRM stage closes deals (the CRM board passes it from the stage); without
+// it, as on the Central, the legacy rule applies: the Direcionada stage. (Default undefined: an absent Boolean prop
+// would otherwise be cast to false.)
+const props = withDefaults(defineProps<{ open: boolean; opportunity: SalesOpportunity; requiresDirecionamento?: boolean }>(),
+  { requiresDirecionamento: undefined })
 const emit = defineEmits<{
   'update:open': [value: boolean]
   saved: [opportunity: SalesOpportunity]
@@ -199,7 +203,8 @@ function eventLabel(e: SalesOpportunityEvent): string {
   return text === key ? e.type : text
 }
 // With direcionamento in use, a deal is closed from the Direcionada stage; without it there is no such stage to wait for.
-const canResolve = computed(() => isOpen.value && (props.opportunity.stage === 'direcionada' || (featuresLoaded.value && !direcionamentoEnabled.value)))
+const closesHere = computed(() => props.requiresDirecionamento ?? props.opportunity.stage === 'direcionada')
+const canResolve = computed(() => isOpen.value && (closesHere.value || (featuresLoaded.value && !direcionamentoEnabled.value)))
 function resolve(kind: 'convert' | 'lose') {
   emit('update:open', false)
   if (kind === 'convert') emit('convert', props.opportunity)

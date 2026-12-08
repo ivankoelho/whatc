@@ -6,7 +6,7 @@ import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { PageHeader, DateRangePicker } from '@/components/shared'
+import { PageHeader, DateRangePicker, ConfirmDialog } from '@/components/shared'
 import { SquareKanban, Store, UserRound, X, GitBranch } from 'lucide-vue-next'
 import { useDateRange } from '@/composables/useDateRange'
 import { crmService, salesOpportunitiesService } from '@/services/api'
@@ -106,19 +106,33 @@ const indicators = computed(() => {
   ]
 })
 
-// Won/lost from the card popup: same actions as the Central.
+// Won/lost (dropped on Ganho/Perdido, or from the card popup): nothing changes until it is confirmed. Ganho asks
+// first; Perdido opens the loss dialog (reason). Cancelling either leaves the deal where and as it was.
 const boardRef = ref<InstanceType<typeof CrmPipelineBoard> | null>(null)
 function refreshAll() {
   boardRef.value?.refresh()
   fetchSummary()
 }
-async function handleConvert(o: SalesOpportunity) {
+const convertTarget = ref<SalesOpportunity | null>(null)
+const convertDialogOpen = ref(false)
+const converting = ref(false)
+function handleConvert(o: SalesOpportunity) {
+  convertTarget.value = o
+  convertDialogOpen.value = true
+}
+async function confirmConvert() {
+  const o = convertTarget.value
+  if (!o) return
+  converting.value = true
   try {
     await salesOpportunitiesService.convert(o.id)
     toast.success(t('sales.conversionRecorded'))
+    convertDialogOpen.value = false
     refreshAll()
   } catch (e) {
     toast.error(getErrorMessage(e, t('sales.conversionFailed')))
+  } finally {
+    converting.value = false
   }
 }
 const loseDialogOpen = ref(false)
@@ -223,9 +237,19 @@ onMounted(async () => {
         @convert="handleConvert"
         @lose="handleLose"
         @changed="fetchSummary"
+        @reload="fetchPipelines"
       />
     </div>
 
+    <ConfirmDialog
+      v-model:open="convertDialogOpen"
+      :title="$t('crmDeals.confirmWonTitle')"
+      :description="$t('crmDeals.confirmWonDescription', { name: convertTarget?.contact?.profile_name || convertTarget?.contact?.phone_number || convertTarget?.opportunity_number || '' })"
+      :confirm-label="$t('crmDeals.confirmWon')"
+      :cancel-label="$t('common.cancel')"
+      :is-submitting="converting"
+      @confirm="confirmConvert"
+    />
     <LoseSalesOpportunityDialog v-model:open="loseDialogOpen" :opportunity="loseTarget" @lost="refreshAll" />
   </div>
 </template>
