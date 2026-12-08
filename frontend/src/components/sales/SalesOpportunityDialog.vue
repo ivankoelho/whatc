@@ -102,7 +102,7 @@ async function loadEvents() {
   eventsLoading.value = true
   try {
     const { data } = await salesOpportunitiesService.listEvents(props.opportunity.id)
-    events.value = data.data.events ?? []
+    events.value = (data.data.events ?? []).slice().reverse() // newest first: the list scrolls back in time
   } catch {
     events.value = [] // the history is context: its failure never blocks editing
   } finally {
@@ -348,7 +348,7 @@ function resolve(kind: 'convert' | 'lose') {
         <div class="space-y-1.5">
           <h4 class="text-sm font-medium">{{ $t('sales.history') }}</h4>
           <div v-if="eventsLoading" class="flex justify-center py-2"><Loader2 class="h-4 w-4 animate-spin text-muted-foreground" aria-hidden="true" /></div>
-          <ul v-else-if="events.length" data-testid="dialog-events" class="space-y-1.5 text-xs text-muted-foreground">
+          <ul v-else-if="events.length" data-testid="dialog-events" class="max-h-[6.75rem] space-y-1.5 overflow-y-auto pr-1 text-xs text-muted-foreground">
             <li v-for="e in events" :key="e.id" class="flex items-center gap-2"><span class="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/50" aria-hidden="true" /><span class="min-w-0 flex-1 truncate text-foreground">{{ eventLabel(e) }}</span><span class="shrink-0 tabular-nums">{{ when(e.created_at) }}</span></li>
           </ul>
           <p v-else class="text-xs text-muted-foreground">{{ $t('sales.historyEmpty') }}</p>
