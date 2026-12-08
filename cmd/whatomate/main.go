@@ -1085,6 +1085,13 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.GET("/api/sales-opportunities/{id}/xprocess-candidates", app.ListSalesOpportunityXProcessCandidates)
 	g.DELETE("/api/sales-opportunities/{id}", app.DeleteSalesOpportunity)
 
+	// CRM — pipelines e etapas
+	g.GET("/api/crm/pipelines", app.ListCRMPipelines)
+	g.POST("/api/crm/pipelines/{id}/stages", app.CreateCRMStage)
+	g.PUT("/api/crm/pipelines/{id}/stages/order", app.ReorderCRMStages)
+	g.PUT("/api/crm/stages/{id}", app.UpdateCRMStage)
+	g.DELETE("/api/crm/stages/{id}", app.DeleteCRMStage)
+
 	// CRM — integração X2 ERP
 	g.GET("/api/sales-features", app.GetSalesFeatures)
 	g.GET("/api/xprocess-integration", app.GetXProcessIntegration)

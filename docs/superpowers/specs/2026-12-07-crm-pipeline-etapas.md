@@ -173,7 +173,7 @@ rótulos `sales.stage*` ficam só como fallback.
 ## 6. Testes
 - Migração: org com oportunidades nas 3 etapas → todas com `stage_id` correto; rodar 2x não duplica.
 - Isolamento: criar/editar/apagar/mover para etapa de outra org → 404.
-- Apagar etapa com negócios sem `move_to_stage_id` → 400; com → negócios movidos.
+- Apagar etapa com negócios sem `move_to_stage_id` → 409 com a contagem (§4.4); com → negócios movidos.
 - Reordenar com lista incompleta ou ids estranhos → 400.
 - `requires_direcionamento` e `sla_days` numa etapa criada pelo usuário se comportam como Direcionada hoje.
 - Vendedor sem `crm.stages` move negócio (200) mas não cria/edita/exclui etapa (403); Consulta só lê.

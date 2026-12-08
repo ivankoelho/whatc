@@ -126,6 +126,34 @@ Implementação (2026-12-08, branch `feature/crm-etapa3-escrita-dual` sobre `fea
 - Testes: isolamento por org, 403 por perfil, 409 na exclusão sem destino e da última etapa,
   ordem inválida → 400, transferência não reinicia `stage_changed_at`, uma linha de auditoria por ação.
 
+### Etapa 4 — nota de implementação (2026-12-08)
+- Rotas: `GET /api/crm/pipelines` (`sales_opportunities` read), `POST /api/crm/pipelines/{id}/stages`,
+  `PUT /api/crm/pipelines/{id}/stages/order`, `PUT /api/crm/stages/{id}` (`crm.stages` write),
+  `DELETE /api/crm/stages/{id}?move_to_stage_id=` (`crm.stages` delete). Etapa ou pipeline de outra org → 404.
+- Criar: nome sem espaços nas pontas, até 100 caracteres, único no pipeline sem diferenciar maiúsculas (409);
+  cor `#RRGGBB`; `sla_days` nulo ou 1–365; `position` ausente = última. Posições ficam sempre 0..n-1.
+- Alterar: substitui nome, cor, `requires_direcionamento` e `sla_days` (nulo limpa o SLA); posição só pela
+  rota de ordem. Alteração sem diferença responde 200 e não gera auditoria. Eventos antigos mantêm o nome.
+- Ordem: precisa ser uma permutação exata das etapas vivas (faltando, estranha, repetida ou a mais → 400).
+- Excluir: com qualquer negócio e sem destino → 409 com `deals`; última etapa → 409; destino igual, excluído
+  ou de outro pipeline/org → 400. Negócios fechados são movidos sem evento; abertos ganham `stage_changed`
+  com `source = stage_deleted`; `stage_changed_at` e `sla_breached` não mudam.
+- **Decisão aprovada (2026-12-08) — `legacy_key`:** uma etapa só guarda uma chave (índice único por pipeline). Excluir
+  etapa com chave exige destino mesmo vazia (409), e um destino que já tem outra chave é recusado (409).
+  Assim todo valor do enum continua com uma etapa viva para o trigger.
+- **409 na exclusão sem destino (aprovado 2026-12-08):** a §6 da spec dizia 400; foi alinhada à §4.4 e a este
+  plano (409 com a contagem).
+- Gate técnico aprovado em 2026-12-08: 28 pacotes ok; `internal/database` 210 ok (`-timeout 30m`);
+  `internal/handlers` 3.817 ok, 3 falhas preexistentes (2 symlink no Windows, `TestUpdateContactChatbotMessage`),
+  7 pulados (`-timeout 60m`, só o teste de fencing excluído; 2.491 de 2.492 testes de topo executados).
+  Fencing isolado: aprovado em 19,17 s; segue "preexistente provável, investigação pendente" (falhou na base
+  2e680fdf, 3 de 5 isolado, travou 9m12s sob carga). O limite padrão de 10 min do `go test` não basta para
+  `internal/database` e `internal/handlers` nesta máquina.
+- Travas: pipeline → etapas → negócios. Mover e criar negócio travam a etapa alvo com `FOR SHARE` antes do
+  negócio (`lockLiveStage`); a criação refaz a escolha da primeira etapa se ela for excluída no meio.
+  Mutação: sem a trava, o teste concorrente falhou em 12 de 15 rodadas.
+- Auditoria: `crm_stage` (criar/alterar/excluir, com destino e quantidade) e `crm_pipeline` (ordem antes/depois).
+
 ## Etapa 5 — Tela Negócios
 - `api.ts`: tipos `CRMPipeline`, `CRMStage`; cliente dos endpoints.
 - `CrmPipelineBoard.vue` + `views/crm/DealsView.vue`, rota `/crm/deals`, menu CRM › Negócios.
