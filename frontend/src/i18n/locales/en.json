@@ -28,7 +28,9 @@
     "stageMoveDealsTo": "Move the deals to",
     "stageChooseDestination": "Choose a stage",
     "stageHasDeals": "{count} open deal(s) in this stage.",
-    "stageDeleteFailed": "Could not delete the stage"
+    "stageDeleteFailed": "Could not delete the stage",
+    "quickDeal": "Quick deal",
+    "quickDealIn": "New deal in {name}"
   },
   "notifications": {
     "title": "Notifications",
@@ -4806,6 +4808,7 @@
     "interestPlaceholder": "What is the customer looking for?",
     "estimatedValuePlaceholder": "3500.00",
     "opportunityCreated": "Opportunity created",
+    "opportunityExists": "This contact already has the open deal {number}",
     "opportunityCreateFailed": "Failed to create opportunity",
     "conversionRecorded": "Opportunity marked as converted",
     "conversionFailed": "Failed to mark as converted",

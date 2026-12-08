@@ -372,6 +372,19 @@ func TestCRMCreateInStage_LandsInTheChosenStage(t *testing.T) {
 	assert.Equal(t, models.SalesOpportunityStageDirecionada, opp.Stage, "legacy enum: nearest legacy stage to its left")
 	assert.EqualValues(t, 1, f.events(t, id, models.SalesOpportunityEventOpened), "one opened event, no extra move")
 	assert.EqualValues(t, 0, f.events(t, id, models.SalesOpportunityEventStageChanged))
+	assert.False(t, existingFlag(t, req))
+}
+
+// existingFlag reads the create response's "existing" (the contact's open deal came back instead of a new one).
+func existingFlag(t *testing.T, req *fastglue.Request) bool {
+	t.Helper()
+	var out struct {
+		ID       uuid.UUID `json:"id"`
+		Existing bool      `json:"existing"`
+	}
+	testutil.ParseEnvelopeResponse(t, req, &out)
+	require.NotEqual(t, uuid.Nil, out.ID, "the deal itself is still the response body")
+	return out.Existing
 }
 
 func TestCRMCreateInStage_RejectsForeignDeletedAndMalformedStages(t *testing.T) {
@@ -400,6 +413,7 @@ func TestCRMCreateInStage_ExistingOpenDealKeepsItsStage(t *testing.T) {
 	assert.Equal(t, existing.ID, id)
 	assert.Equal(t, f.stages[0].ID, *reload(t, f.app.DB, id).StageID, "stage of the existing deal is not changed")
 	assert.EqualValues(t, 1, f.events(t, id, models.SalesOpportunityEventRetriggered))
+	assert.True(t, existingFlag(t, req))
 }
 
 func TestCRMCreateInStage_ConcurrentCreatesMakeOneDeal(t *testing.T) {

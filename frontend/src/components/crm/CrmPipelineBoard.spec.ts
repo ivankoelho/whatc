@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, reactive } from 'vue'
 import { createI18n } from 'vue-i18n'
 import pt from '@/i18n/locales/pt-BR.json'
@@ -44,6 +44,8 @@ function mountIt(props: Record<string, unknown> = {}) {
         draggable: Draggable,
         CrmStagePopover: { props: ['stage', 'canDelete'], template: '<button data-testid="stage-edit" />' },
         DeleteCrmStageDialog: true,
+        PickContactForOpportunityDialog: { props: ['open'], emits: ['select'], template: '<div v-if="open" data-testid="pick-contact" />' },
+        CreateSalesOpportunityDialog: { props: ['open', 'contactId', 'stageId'], emits: ['created'], template: '<div v-if="open" data-testid="create-deal">{{ contactId }}|{{ stageId }}</div>' },
       },
     },
   })
@@ -292,5 +294,45 @@ describe('CrmPipelineBoard', () => {
     expect(w.find('[data-testid="stage-rename"]').exists()).toBe(false)
     const outer = w.findAllComponents(Draggable).find(z => z.attributes('data-testid') === 'stage-columns')!
     expect(outer.attributes('data-disabled')).toBe('true')
+  })
+
+  // --- Quick deal ----------------------------------------------------------------------------------------------
+  async function quickDeal(w: ReturnType<typeof mountIt>, created: Record<string, unknown>) {
+    await w.find('[data-stage-id="s2"] [data-testid="quick-deal"]').trigger('click')
+    expect(w.find('[data-testid="pick-contact"]').exists()).toBe(true)
+    const pick_contact = w.findComponent('[data-testid="pick-contact"]') as VueWrapper
+    pick_contact.vm.$emit('select', 'c9')
+    await flushPromises()
+    expect(w.find('[data-testid="create-deal"]').text()).toBe('c9|s2')
+    const create_deal = w.findComponent('[data-testid="create-deal"]') as VueWrapper
+    create_deal.vm.$emit('created', created)
+    await flushPromises()
+  }
+
+  it('quick deal: contact, then the create dialog in that stage; the new deal tops the column', async () => {
+    sales.list.mockImplementation((p: Record<string, string>) =>
+      ok({ opportunities: p.stage_id === 's2' ? [deal('d2', 's2')] : [], total: 0, has_more: false }))
+    const w = mountIt()
+    await flushPromises()
+    await quickDeal(w, { ...deal('d9', 's2'), existing: false })
+    expect(cardsIn(w, 's2')).toEqual(['d9', 'd2'])
+    expect(w.emitted('changed')).toHaveLength(1)
+  })
+
+  it('quick deal for a contact that already has an open deal: no new card, that deal is opened', async () => {
+    const w = mountIt()
+    await flushPromises()
+    await quickDeal(w, { ...deal('d1', 's1'), existing: true })
+    expect(cardsIn(w, 's2')).toEqual([])
+    expect(cardsIn(w, 's1')).toEqual(['d1'])
+    expect(w.find('[data-testid="dialog"]').text()).toBe('d1')
+    expect(w.emitted('changed')).toBeUndefined()
+  })
+
+  it('no quick deal without sales write', async () => {
+    perms.keys = new Set(['sales_opportunities:read'])
+    const w = mountIt()
+    await flushPromises()
+    expect(w.find('[data-testid="quick-deal"]').exists()).toBe(false)
   })
 })

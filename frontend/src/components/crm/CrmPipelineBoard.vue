@@ -16,6 +16,8 @@ import { crmService, salesOpportunitiesService } from '@/services/api'
 import type { CRMPipeline, CRMStage, SalesOpportunity } from '@/services/api'
 import SalesOpportunityCard from '@/components/sales/SalesOpportunityCard.vue'
 import SalesOpportunityDialog from '@/components/sales/SalesOpportunityDialog.vue'
+import PickContactForOpportunityDialog from '@/components/sales/PickContactForOpportunityDialog.vue'
+import CreateSalesOpportunityDialog from '@/components/sales/CreateSalesOpportunityDialog.vue'
 import CrmStagePopover from './CrmStagePopover.vue'
 import DeleteCrmStageDialog from './DeleteCrmStageDialog.vue'
 
@@ -251,6 +253,31 @@ function askDelete(stage: CRMStage) {
   deleteOpen.value = true
 }
 
+// --- Quick deal -------------------------------------------------------------------------------------------------
+// The column's "+ Negócio rápido": pick the contact, then the usual create dialog, straight into that stage. A
+// contact with an open deal gets that one back unchanged (existing): it is opened instead of a new card.
+const quickStageId = ref('')
+const quickContactId = ref('')
+const pickContactOpen = ref(false)
+const createOpen = ref(false)
+function startQuickDeal(stage: CRMStage) {
+  quickStageId.value = stage.id
+  pickContactOpen.value = true
+}
+function onContactPicked(contactId: string) {
+  quickContactId.value = contactId
+  createOpen.value = true
+}
+function onQuickCreated(o: SalesOpportunity & { existing?: boolean }) {
+  if (o.existing) {
+    openCard(o)
+    return
+  }
+  const col = columnOf(o.stage_id)
+  if (col && !col.items.some(i => i.id === o.id)) col.items.unshift(o) // newest: top of the column
+  emit('changed')
+}
+
 // --- Card popup -------------------------------------------------------------------------------------------------
 // A saved popup replaces the card in place; a deal that left the open stages (converted, lost) leaves the board.
 function replaceCard(updated: SalesOpportunity) {
@@ -362,6 +389,16 @@ defineExpose({ refresh: loadAll })
               </header>
 
               <div class="flex min-h-24 flex-1 flex-col overflow-y-auto rounded-xl bg-muted/50">
+                <button
+                  v-if="canMoveDeals"
+                  type="button"
+                  data-testid="quick-deal"
+                  class="mx-2 mt-2 flex shrink-0 items-center justify-center gap-1 rounded-lg border border-dashed border-border py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  :aria-label="$t('crmDeals.quickDealIn', { name: col.stage.name })"
+                  @click="startQuickDeal(col.stage)"
+                >
+                  <Plus class="h-3.5 w-3.5" aria-hidden="true" />{{ $t('crmDeals.quickDeal') }}
+                </button>
                 <!-- The drop zone fills the column body, so a drop anywhere in the column counts. -->
                 <draggable
                   v-model="col.items"
@@ -469,6 +506,14 @@ defineExpose({ refresh: loadAll })
         </template>
       </draggable>
     </div>
+
+    <PickContactForOpportunityDialog v-model:open="pickContactOpen" @select="onContactPicked" />
+    <CreateSalesOpportunityDialog
+      v-model:open="createOpen"
+      :contact-id="quickContactId"
+      :stage-id="quickStageId"
+      @created="onQuickCreated"
+    />
 
     <DeleteCrmStageDialog
       v-model:open="deleteOpen"

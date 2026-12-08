@@ -2093,7 +2093,8 @@ export const salesOpportunitiesService = {
     api.get<ApiEnvelope<SalesSummary>>('/sales-opportunities/summary', { params }),
   scope: () => api.get<ApiEnvelope<SalesScopeInfo>>('/sales-opportunities/scope'),
   create: (data: { contact_id: string; interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string; stage_id?: string }) =>
-    api.post<ApiEnvelope<SalesOpportunity>>('/sales-opportunities', data),
+    // existing: the contact already had an open deal, returned unchanged (no new deal, stage kept).
+    api.post<ApiEnvelope<SalesOpportunity & { existing?: boolean }>>('/sales-opportunities', data),
   // Permanent delete, regardless of stage/status — super admin only, the
   // backend 403s anyone else even with sales_opportunities:delete granted.
   delete: (id: string) => api.delete<ApiEnvelope<{ deleted: boolean }>>(`/sales-opportunities/${id}`),

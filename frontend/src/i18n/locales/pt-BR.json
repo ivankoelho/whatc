@@ -28,7 +28,9 @@
     "stageMoveDealsTo": "Mover os negócios para",
     "stageChooseDestination": "Escolha a etapa",
     "stageHasDeals": "{count} negócio(s) aberto(s) nesta etapa.",
-    "stageDeleteFailed": "Não foi possível excluir a etapa"
+    "stageDeleteFailed": "Não foi possível excluir a etapa",
+    "quickDeal": "Negócio rápido",
+    "quickDealIn": "Novo negócio em {name}"
   },
   "notifications": {
     "title": "Notificações",
@@ -4795,6 +4797,7 @@
     "interestPlaceholder": "O que o cliente está buscando?",
     "estimatedValuePlaceholder": "3.500,00",
     "opportunityCreated": "Oportunidade criada",
+    "opportunityExists": "Este contato já tem o negócio {number} em aberto",
     "opportunityCreateFailed": "Falha ao criar oportunidade",
     "conversionRecorded": "Oportunidade marcada como convertida",
     "conversionFailed": "Falha ao marcar como convertida",

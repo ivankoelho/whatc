@@ -240,7 +240,15 @@ func (a *App) CreateSalesOpportunity(r *fastglue.Request) error {
 	}
 
 	a.DB.Preload("Contact").First(opp, "id = ?", opp.ID)
-	return r.SendEnvelope(opp)
+	// existing (additive): the contact already had an open deal, returned unchanged; its newest event is the retrigger
+	// just written. The CRM board uses it to say so and open that deal instead of showing a "new" card.
+	var last models.SalesOpportunityEvent
+	existing := a.DB.Where("sales_opportunity_id = ?", opp.ID).Order("created_at DESC").First(&last).Error == nil &&
+		last.Type == models.SalesOpportunityEventRetriggered
+	return r.SendEnvelope(struct {
+		*models.SalesOpportunity
+		Existing bool `json:"existing"`
+	}{opp, existing})
 }
 
 // assignOpenSalesOpportunityToAgent mirrors, for a contact's open funnel
