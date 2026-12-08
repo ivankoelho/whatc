@@ -35,6 +35,10 @@ function mountIt() {
           template: `<div v-if="open" data-testid="won-dialog"><button data-testid="won-ok" @click="$emit('confirm')" /><button data-testid="won-cancel" @click="$emit('update:open', false)" /></div>`,
         },
         CrmPipelineBoard: { props: ['pipeline', 'stageTotals'], emits: ['convert', 'lose'], methods: { refresh() {} }, template: '<div data-testid="board">{{ pipeline.id }}</div>' },
+        Popover: { template: '<div><slot /></div>' },
+        PopoverTrigger: { template: '<div><slot /></div>' },
+        PopoverContent: { template: '<div data-testid="filters-menu"><slot /></div>' },
+        Checkbox: { props: ['checked', 'id'], emits: ['update:checked'], template: '<input type="checkbox" :id="id" :checked="checked" @change="$emit(\'update:checked\', !checked)" />' },
         CrmDealsList: { props: ['pipeline', 'filters'], emits: ['changed'], template: '<div data-testid="list">{{ pipeline.id }}|{{ JSON.stringify(filters) }}</div>' },
       },
     },
@@ -174,6 +178,60 @@ describe('DealsView', () => {
     ;(w.findComponent('[data-testid="list"]') as VueWrapper).vm.$emit('changed')
     await flushPromises()
     expect(sales.summary).toHaveBeenCalled()
+  })
+
+  const quickInput = (w: VueWrapper, key: string) => w.find(`[data-testid="filters-menu"] input[id="quick-${key}"]`)
+
+  it('one Filtros button with the count of active quick filters; no loose quick-filter buttons', async () => {
+    route.query = reactive({ pipeline: 'p1', from_ad: 'true', task_overdue: 'true', unit_id: 'u1' })
+    const w = mountIt()
+    await flushPromises()
+    expect(w.find('[data-testid="filters-count"]').text()).toBe('2')
+    expect(w.findAll('[aria-pressed]').map(b => b.attributes('data-testid'))).toEqual(['view-board', 'view-list'])
+  })
+
+  it('no count when no quick filter is on', async () => {
+    route.query = reactive({ pipeline: 'p1' })
+    const w = mountIt()
+    await flushPromises()
+    expect(w.find('[data-testid="filters-count"]').exists()).toBe(false)
+  })
+
+  it('the menu lists the five quick filters, checked as in the URL', async () => {
+    route.query = reactive({ pipeline: 'p1', ai: 'true' })
+    const w = mountIt()
+    await flushPromises()
+    const keys = ['has_meeting', 'from_ad', 'ai', 'unassigned', 'task_overdue']
+    expect(keys.map(k => (quickInput(w, k).element as HTMLInputElement).checked)).toEqual([false, false, true, false, false])
+  })
+
+  it('checking two quick filters keeps both on, in the URL', async () => {
+    route.query = reactive({ pipeline: 'p1' })
+    const w = mountIt()
+    await flushPromises()
+    await quickInput(w, 'has_meeting').trigger('change')
+    await flushPromises()
+    await quickInput(w, 'task_overdue').trigger('change')
+    await flushPromises()
+    expect(replace).toHaveBeenLastCalledWith({ query: { pipeline: 'p1', has_meeting: 'true', task_overdue: 'true' } })
+    expect(w.find('[data-testid="filters-count"]').text()).toBe('2')
+    expect(sales.summary).toHaveBeenLastCalledWith(expect.objectContaining({ has_meeting: 'true', task_overdue: 'true' }))
+  })
+
+  it('Limpar filtros removes only the quick filters: store and seller stay', async () => {
+    route.query = reactive({ pipeline: 'p1', view: 'list', unit_id: 'u1', assigned_user_id: 's9', ai: 'true', from_ad: 'true' })
+    const w = mountIt()
+    await flushPromises()
+    await w.find('[data-testid="filters-clear"]').trigger('click')
+    expect(replace).toHaveBeenLastCalledWith({ query: { pipeline: 'p1', view: 'list', unit_id: 'u1', assigned_user_id: 's9' } })
+  })
+
+  it('switching between Quadro and Lista keeps the quick filters', async () => {
+    route.query = reactive({ pipeline: 'p1', from_ad: 'true' })
+    const w = mountIt()
+    await flushPromises()
+    await w.find('[data-testid="view-list"]').trigger('click')
+    expect(replace).toHaveBeenLastCalledWith({ query: { pipeline: 'p1', from_ad: 'true', view: 'list' } })
   })
 
   it('Perdido opens the loss dialog and changes nothing by itself', async () => {

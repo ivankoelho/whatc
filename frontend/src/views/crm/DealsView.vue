@@ -7,7 +7,9 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PageHeader, DateRangePicker, ConfirmDialog } from '@/components/shared'
-import { SquareKanban, Store, UserRound, X, GitBranch, List } from 'lucide-vue-next'
+import { SquareKanban, Store, UserRound, X, GitBranch, List, ListFilter } from 'lucide-vue-next'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useDateRange } from '@/composables/useDateRange'
 import { useCrmDealFilters, useLatest, QUICK_FILTERS } from '@/composables/useCrmDealFilters'
 import { crmService, salesOpportunitiesService } from '@/services/api'
@@ -51,7 +53,7 @@ function choosePipeline(id: unknown) {
 
 // Filters: the same ones as the Central (store/seller for supervisors; quick filters for everyone), kept in the URL.
 // The server applies them identically to the cards, the column totals and the indicators.
-const { unitFilter, sellerFilter, quick, toggleQuick, filterParams, hasFilters, clearFilters, scopeInfo } = useCrmDealFilters()
+const { unitFilter, sellerFilter, quick, toggleQuick, filterParams, activeQuickCount, clearQuickFilters, scopeInfo } = useCrmDealFilters()
 const latest = useLatest()
 
 // Quadro (open deals by stage) or Lista (every deal, closed ones included), in the URL as ?view=board|list.
@@ -182,7 +184,7 @@ onMounted(async () => {
       </template>
     </PageHeader>
 
-    <!-- Indicators of the pipeline, and the quick filters -->
+    <!-- Quadro/Lista, the Filtros menu (quick filters) and the pipeline indicators -->
     <div class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-3">
       <div class="inline-flex rounded-md border border-border bg-card p-0.5" role="group" :aria-label="$t('crmDeals.viewLabel')">
         <button
@@ -199,6 +201,48 @@ onMounted(async () => {
           {{ $t(v === 'board' ? 'crmDeals.viewBoard' : 'crmDeals.viewList') }}
         </button>
       </div>
+      <!-- Quick filters in one menu: several at once, all in the URL; it stays open while ticking. -->
+      <Popover>
+        <PopoverTrigger as-child>
+          <Button
+            variant="outline"
+            size="sm"
+            class="h-7 gap-1.5 text-xs"
+            data-testid="filters-trigger"
+            :aria-label="activeQuickCount ? $t('crmDeals.filtersActive', { count: activeQuickCount }) : $t('crmDeals.filters')"
+          >
+            <ListFilter class="h-3.5 w-3.5" aria-hidden="true" />
+            {{ $t('crmDeals.filters') }}
+            <span
+              v-if="activeQuickCount"
+              data-testid="filters-count"
+              class="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold tabular-nums text-primary-foreground"
+              aria-hidden="true"
+            >{{ activeQuickCount }}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" class="w-64 p-3">
+          <fieldset>
+            <legend class="mb-2 text-xs font-medium text-muted-foreground">{{ $t('crmDeals.filtersQuick') }}</legend>
+            <div class="space-y-2">
+              <label v-for="k in QUICK_FILTERS" :key="k.key" :for="'quick-' + k.key" class="flex cursor-pointer items-center gap-2 text-sm">
+                <Checkbox :id="'quick-' + k.key" :checked="quick[k.key]" @update:checked="toggleQuick(k.key)" />
+                {{ $t(k.labelKey) }}
+              </label>
+            </div>
+          </fieldset>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="mt-3 h-7 w-full justify-center text-xs"
+            data-testid="filters-clear"
+            :disabled="!activeQuickCount"
+            @click="clearQuickFilters"
+          >
+            <X class="mr-1 h-3 w-3" aria-hidden="true" />{{ $t('crmDeals.clearFilters') }}
+          </Button>
+        </PopoverContent>
+      </Popover>
       <dl class="flex flex-wrap items-baseline gap-x-6 gap-y-1" data-testid="deal-indicators">
         <div v-for="k in indicators" :key="k.key" class="flex items-baseline gap-2">
           <dt class="text-xs text-muted-foreground">{{ k.label }}</dt>
@@ -208,20 +252,6 @@ onMounted(async () => {
           </dd>
         </div>
       </dl>
-      <div class="ml-auto flex flex-wrap items-center gap-2" role="group" :aria-label="$t('sales.quickFilters')">
-        <button
-          v-for="k in QUICK_FILTERS"
-          :key="k.key"
-          type="button"
-          :aria-pressed="quick[k.key]"
-          class="rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          :class="quick[k.key] ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-muted-foreground hover:text-foreground'"
-          @click="toggleQuick(k.key)"
-        >{{ $t(k.labelKey) }}</button>
-        <Button v-if="hasFilters" variant="ghost" size="sm" class="h-7 text-xs" @click="clearFilters">
-          <X class="mr-1 h-3 w-3" aria-hidden="true" />{{ $t('common.clear') }}
-        </Button>
-      </div>
     </div>
 
     <div class="min-h-0 flex-1">

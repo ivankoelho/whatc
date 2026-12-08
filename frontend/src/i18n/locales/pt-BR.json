@@ -56,7 +56,11 @@
     "deleteSelectedTitle": "Excluir negócios permanentemente",
     "deleteSelectedWarning": "Esta ação não pode ser desfeita. {count} negócio(s), seus históricos de eventos e qualquer vínculo com pedido X2 são apagados definitivamente, independentemente da etapa ou situação.",
     "deleted": "{count} negócio(s) excluído(s) permanentemente",
-    "deleteFailed": "Falha ao excluir os negócios"
+    "deleteFailed": "Falha ao excluir os negócios",
+    "filters": "Filtros",
+    "filtersActive": "Filtros: {count} ativo(s)",
+    "filtersQuick": "Filtros rápidos",
+    "clearFilters": "Limpar filtros"
   },
   "notifications": {
     "title": "Notificações",

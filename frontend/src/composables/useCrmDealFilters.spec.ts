@@ -86,7 +86,7 @@ describe('useCrmDealFilters', () => {
     expect(f.unitFilter.value).toBe('u1')
     expect(f.sellerFilter.value).toBe('s9')
     expect(f.quick.value.task_overdue).toBe(true)
-    expect(f.hasFilters.value).toBe(true)
+    expect(f.activeQuickCount.value).toBe(1)
     expect(f.filterParams.value).toEqual({ assigned_user_id: 's9', unit_id: 'u1', task_overdue: 'true' })
   })
 
@@ -107,11 +107,31 @@ describe('useCrmDealFilters', () => {
     }
   })
 
-  it('clearFilters removes every filter from the URL and keeps the rest', () => {
-    route.query = reactive({ pipeline: 'p1', unit_id: 'u1', ai: 'true', page: '2' })
+  it('several quick filters stay on together and are counted', () => {
+    // A reactive route whose query the router swaps on each replace(), as vue-router does.
+    const live = reactive({ query: { pipeline: 'p1' } as Record<string, string> })
+    holder.route = live
+    replace.mockImplementation(({ query }: { query: Record<string, string> }) => { live.query = { ...query } })
+    try {
+      const f = useCrmDealFilters()
+      f.toggleQuick('has_meeting')
+      f.toggleQuick('ai')
+      expect(live.query).toEqual({ pipeline: 'p1', has_meeting: 'true', ai: 'true' })
+      expect(f.activeQuickCount.value).toBe(2)
+      f.toggleQuick('has_meeting')
+      expect(live.query).toEqual({ pipeline: 'p1', ai: 'true' })
+      expect(f.activeQuickCount.value).toBe(1)
+    } finally {
+      holder.route = null
+    }
+  })
+
+  it('clearQuickFilters removes only the quick filters: store, seller and the rest stay', () => {
+    route.query = reactive({ pipeline: 'p1', view: 'list', unit_id: 'u1', assigned_user_id: 's9', ai: 'true', from_ad: 'true', page: '2' })
     const f = useCrmDealFilters()
-    f.clearFilters()
-    expect(replace).toHaveBeenLastCalledWith({ query: { pipeline: 'p1' } })
-    expect(f.hasFilters.value).toBe(false)
+    f.clearQuickFilters()
+    expect(replace).toHaveBeenLastCalledWith({ query: { pipeline: 'p1', view: 'list', unit_id: 'u1', assigned_user_id: 's9' } })
+    expect(f.activeQuickCount.value).toBe(0)
+    expect(f.filterParams.value).toEqual({ assigned_user_id: 's9', unit_id: 'u1' })
   })
 })

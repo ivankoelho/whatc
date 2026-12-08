@@ -56,7 +56,11 @@
     "deleteSelectedTitle": "Permanently delete deals",
     "deleteSelectedWarning": "This cannot be undone. {count} deal(s), their event history and any link to an X2 order are permanently deleted, whatever their stage or status.",
     "deleted": "{count} deal(s) permanently deleted",
-    "deleteFailed": "Failed to delete the deals"
+    "deleteFailed": "Failed to delete the deals",
+    "filters": "Filters",
+    "filtersActive": "Filters: {count} active",
+    "filtersQuick": "Quick filters",
+    "clearFilters": "Clear filters"
   },
   "notifications": {
     "title": "Notifications",

@@ -31,7 +31,6 @@ export const QUICK_FILTERS: { key: QuickKey; labelKey: string }[] = [
   { key: 'unassigned', labelKey: 'sales.quickUnassigned' },
   { key: 'task_overdue', labelKey: 'sales.quickTaskOverdue' },
 ]
-const FILTER_KEYS = ['assigned_user_id', 'unit_id', ...QUICK_FILTERS.map(k => k.key)]
 
 /**
  * CRM deal filters (the same names as the Central de Vendas: store, seller, quick filters), kept in the URL so a
@@ -75,13 +74,14 @@ export function useCrmDealFilters() {
     for (const k of QUICK_FILTERS) if (quick.value[k.key]) p[k.key] = 'true'
     return prev && JSON.stringify(prev) === JSON.stringify(p) ? prev : p
   })
-  const hasFilters = computed(() => Object.keys(filterParams.value).length > 0)
-  function clearFilters() {
-    setParams(Object.fromEntries(FILTER_KEYS.map(k => [k, null])))
+  // "Limpar filtros" in the Filtros menu: only the quick filters; store and seller have their own selectors.
+  const activeQuickCount = computed(() => QUICK_FILTERS.filter(k => quick.value[k.key]).length)
+  function clearQuickFilters() {
+    setParams(Object.fromEntries(QUICK_FILTERS.map(k => [k.key, null])))
   }
 
   const scopeInfo = ref<SalesScopeInfo>({ scope: 'own', sellers: [], units: [] })
   salesOpportunitiesService.scope().then(r => { scopeInfo.value = r.data.data }).catch(() => {})
 
-  return { unitFilter, sellerFilter, quick, toggleQuick, filterParams, hasFilters, clearFilters, scopeInfo }
+  return { unitFilter, sellerFilter, quick, toggleQuick, filterParams, activeQuickCount, clearQuickFilters, scopeInfo }
 }
