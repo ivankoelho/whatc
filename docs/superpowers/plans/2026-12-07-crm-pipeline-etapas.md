@@ -14,6 +14,33 @@ Pré-requisito: `feature/crm-permissao` (9eedda30, hoje só no `development` loc
 - Testes: backfill das 3 etapas; rodar 2x; org sem oportunidades; flag de direcionamento/SLA copiada.
 - Pronto quando: nenhuma oportunidade com `stage_id` nulo nos dados de teste e handlers intocados.
 
+Implementação (feita): `models/crm_pipeline.go`, `database/crm_pipeline.go` (`EnsureCRMPipelines`
+no boot, `SeedCRMPipelineForOrg` na criação de org). Desvio do spec §3.1: "Direcionada" recebe sempre
+`requires_direcionamento = true` e `sla_days = 7`; os interruptores da org continuam decidindo se as
+regras rodam (copiar o valor do interruptor criaria um retrato que envelhece). Como os handlers ainda
+gravam só o enum, dois triggers mantêm `stage_id` e o snapshot dos eventos em dia; ficam inertes
+quando a etapa 3 gravar `stage_id` direto, e saem junto com o enum.
+
+Rollback da etapa 1 (dados de negócio intactos; só remove o que a etapa criou):
+
+```sql
+BEGIN;
+DROP TRIGGER IF EXISTS trg_crm_sync_opportunity_stage ON sales_opportunities;
+DROP TRIGGER IF EXISTS trg_crm_sync_event_stage ON sales_opportunity_events;
+DROP FUNCTION IF EXISTS crm_sync_opportunity_stage();
+DROP FUNCTION IF EXISTS crm_sync_event_stage();
+DROP FUNCTION IF EXISTS crm_legacy_stage_id(uuid, text);
+ALTER TABLE sales_opportunities DROP CONSTRAINT IF EXISTS fk_sales_opp_crm_stage;
+ALTER TABLE sales_opportunities DROP COLUMN IF EXISTS stage_id;
+ALTER TABLE sales_opportunity_events
+  DROP COLUMN IF EXISTS from_stage_id, DROP COLUMN IF EXISTS to_stage_id,
+  DROP COLUMN IF EXISTS from_stage_name, DROP COLUMN IF EXISTS to_stage_name;
+DROP TABLE IF EXISTS crm_stages;
+DROP TABLE IF EXISTS crm_pipelines;
+COMMIT;
+```
+Rodar o rollback só junto com o binário anterior: o binário desta etapa recria tudo no próximo boot.
+
 ## Etapa 2 — Permissões
 - `crm.stages` (read/manage) e `crm.pipelines` (manage) no `permission_catalog.go`, grupo "sales".
 - Backfill: perfis com acesso a gestão de vendas ganham `crm.stages` manage; os demais, read.

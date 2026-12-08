@@ -138,6 +138,9 @@ type SalesOpportunity struct {
 	AssignedUserID *uuid.UUID `gorm:"type:uuid;index" json:"assigned_user_id,omitempty"`
 
 	Stage  SalesOpportunityStage  `gorm:"size:20;not null;default:'potencial'" json:"stage"`
+	// StageID is the CRM pipeline stage (crm_stages). Kept in step with Stage by a DB trigger
+	// until the handlers write it (CRM plano, etapa 3); not exposed in the API before then.
+	StageID *uuid.UUID `gorm:"type:uuid;index" json:"-"`
 	Status SalesOpportunityStatus `gorm:"size:20;not null;default:'aberta'" json:"status"`
 
 	Interest          string   `gorm:"type:text" json:"interest,omitempty"`
@@ -228,6 +231,12 @@ type SalesOpportunityEvent struct {
 	Type               SalesOpportunityEventType   `gorm:"size:30;not null" json:"type"`
 	FromStage          *SalesOpportunityStage      `gorm:"size:20" json:"from_stage,omitempty"`
 	ToStage            *SalesOpportunityStage      `gorm:"size:20" json:"to_stage,omitempty"`
+	// CRM stage ids and the stage name at the time of the event: renaming or deleting a
+	// stage never rewrites history. Filled by a DB trigger from the legacy fields for now.
+	FromStageID   *uuid.UUID `gorm:"type:uuid" json:"-"`
+	ToStageID     *uuid.UUID `gorm:"type:uuid" json:"-"`
+	FromStageName *string    `gorm:"size:100" json:"-"`
+	ToStageName   *string    `gorm:"size:100" json:"-"`
 	Source             SalesOpportunityEventSource `gorm:"size:20;not null" json:"source"`
 	CreatedByID        *uuid.UUID                  `gorm:"type:uuid" json:"created_by_id,omitempty"` // nil = system
 
