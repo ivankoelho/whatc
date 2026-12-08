@@ -167,6 +167,53 @@ Implementação (2026-12-08, branch `feature/crm-etapa3-escrita-dual` sobre `fea
 - i18n pt-BR/en. Spec do board (criar inline, renomear, mover com rollback, sem permissão).
 - Central de Vendas continua no menu.
 
+### Etapa 5 — nota de implementação (2026-12-08)
+Plano detalhado: `2026-12-08-crm-etapa5-negocios.md`. Branch `feature/crm-etapa5-negocios` sobre `d3dcf3b4`, um commit por tarefa.
+- **D1 (aprovada):** `POST /api/sales-opportunities` aceita `stage_id` (aditivo). A etapa é validada na org e travada
+  na transação; excluída no meio → 400, sem cair na primeira etapa. Contato com negócio aberto recebe o mesmo
+  negócio, sem mudar a etapa, e a resposta traz `existing: true` (aditivo; vem do caminho que a criação seguiu).
+  Negócio novo não nasce em etapa que exige direcionamento (400, igual a mover para ela), salvo com o interruptor
+  da org desligado; o quadro esconde "+ Negócio rápido" nessas colunas.
+- **D2 (aprovada):** `GET /api/sales-opportunities/summary?pipeline_id=` acrescenta `stages: [{stage_id, count, value}]`
+  (só abertos), com os mesmos filtros e escopo da lista. Sem `pipeline_id` a resposta não muda.
+- **D3:** checkpoint visual depois da tela só leitura; aprovado com ajustes (seta sem sombra, contador centralizado).
+- **D4:** o sino continua abrindo `/sales/operation`; `/crm/deals?opportunity=<id>` também abre o cartão.
+- Tela: `DealsView.vue` + `CrmPipelineBoard.vue`, menu CRM › Central de Vendas / Negócios. Indicadores numa linha
+  (abertos, em negociação, conversão no período), cabeçalho em seta com contagem e soma vindas do resumo.
+- Arrastar: `PUT /stage`; erro devolve o cartão à etapa de origem e os totais não mudam (o resumo é sempre
+  recarregado do servidor, não ajustado no cliente). 400 numa etapa que exige direcionamento abre o cartão.
+- Ganho/Perdido: faixas só durante o arrasto. Soltar não faz requisição: Ganho pede confirmação, Perdido abre o
+  diálogo de perda; cancelar não muda nada.
+- Etapas: "+" depois de cada coluna, renomear clicando no nome (Esc cancela), arrastar o cabeçalho para reordenar,
+  popover com cor, exige direcionamento, SLA em dias e avisos quando o interruptor da org está desligado
+  (`/api/sales-features` ganhou `sla`, aditivo), diálogo de exclusão com destino e o 409 da API na tela.
+- Negócio rápido: "+ Negócio rápido" em cada coluna, escolhe o contato e cria naquela etapa; contato que já tem
+  negócio aberto recebe o aviso e o cartão dele abre.
+- `SalesOpportunityDialog`: "Ganho/Perdido" no cartão seguem a etapa (`requires_direcionamento`); na Central vale o
+  enum, como antes.
+- Homologação na prévia (`whatomate_crm`), por API, com 4 perfis: admin, gerente comercial, vendedor sem
+  `crm.stages` e consulta comercial. Etapas: só gerente e admin (os demais 403). Mover e negócio rápido: admin,
+  gerente e vendedor. Consulta: só leitura (403 ao mover, criar e converter). Total de cada coluna = total da lista
+  em todos os perfis. A Central abre com os mesmos dados.
+- Revisão independente da branch: nenhum bloqueante. Corrigidos em `02a7f9d5`: `existing` sujeito a corrida (I1),
+  criação direta em etapa que exige direcionamento (I2), "carregar mais" depois de mover (M1) e contagem filtrada no
+  diálogo de exclusão (M4). Desvios aceitos: totais recarregados do servidor (não ajustados no cliente) e, no 400
+  de direcionamento, abrir o cartão em vez de um diálogo próprio.
+- Débitos registrados (não corrigidos nesta etapa): resposta fora de ordem ao trocar filtros rápido (M2); renomear e
+  popover reenviam a etapa inteira e podem desfazer alteração simultânea de outro admin (M3); mensagens 400/409 do
+  servidor em inglês (M5); `existing` pode abrir cartão de negócio fora do escopo do usuário, pré-existente na
+  criação (M6); cartão do negócio rápido sem vendedor/enriquecimento até recarregar (M7); renomear e reordenar
+  sem alternativa de teclado (M8).
+  Destino aprovado em 2026-12-08: M2, M3, M5, M6 e M7 na consolidação (plano próprio, revisão 3 aprovada, ainda não versionado);
+  M8 como débito formal de acessibilidade, entrega separada.
+- Gates finais em `316f3222` (2026-12-08): `go vet ./...` limpo; `go test -p 1 ./...`: 29 pacotes ok, 5 sem
+  testes, só `internal/handlers` falha, com as 3 falhas pré-existentes (`TestServeLoginBackground_RejectsSymlink` e
+  `TestApp_ServeMedia_RejectsSymlink` — Windows sem symlink; `TestUpdateContactChatbotMessage_SetsTimestampAndResetsReminder`).
+  `internal/handlers` em `-v`: 2503 passaram, 3 falharam, 7 pulados (helper do teste de kill; 5 de homologação do
+  ClamAV sem `TEST_CLAMD_ADDR`; webhook com tokens vazios nos dados de teste), nenhum ligado ao CRM. Fencing: os 11
+  `TestFencing_*` passaram, inclusive a corrida real no banco. vitest: 82 arquivos, 680 testes; vue-tsc limpo.
+- Produção: a Etapa 5 não vai sozinha para produção enquanto a Central existir; entra junto com a consolidação.
+
 ## Etapa 6 — Homologação
 - Ambiente de treino (Contabo) com cópia de dados reais anonimizada: roteiro cobrindo §1.1 e §6.
 - Só após aprovação: PR que tira a Central de Vendas do menu (rota fica redirecionando para `/crm/deals`).

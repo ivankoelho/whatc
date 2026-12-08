@@ -15,7 +15,8 @@ import type { SalesOpportunity } from '@/services/api'
 import { getErrorMessage } from '@/lib/api-utils'
 import { Loader2 } from 'lucide-vue-next'
 
-const props = defineProps<{ open: boolean; contactId: string }>()
+// stageId: the CRM board's quick deal opens it straight in that column's stage.
+const props = defineProps<{ open: boolean; contactId: string; stageId?: string }>()
 const emit = defineEmits<{ 'update:open': [value: boolean]; created: [opportunity: SalesOpportunity] }>()
 
 const { t } = useI18n()
@@ -61,8 +62,11 @@ async function submit() {
       estimated_value: value,
       estimated_quantity: quantity,
       unit_of_measure: unit.value === NONE ? undefined : unit.value,
+      stage_id: props.stageId,
     })
-    toast.success(t('sales.opportunityCreated'))
+    // One open deal per contact: when the contact already has one, it comes back unchanged and we say so.
+    if (data.data.existing) toast.info(t('sales.opportunityExists', { number: data.data.opportunity_number }))
+    else toast.success(t('sales.opportunityCreated'))
     emit('created', data.data)
     emit('update:open', false)
   } catch (e) {

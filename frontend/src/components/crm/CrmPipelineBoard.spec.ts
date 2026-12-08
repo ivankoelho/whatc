@@ -1,0 +1,361 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { defineComponent, reactive } from 'vue'
+import { createI18n } from 'vue-i18n'
+import pt from '@/i18n/locales/pt-BR.json'
+
+const sales = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), moveToStage: vi.fn() }))
+const crm = vi.hoisted(() => ({ createStage: vi.fn(), updateStage: vi.fn(), reorderStages: vi.fn() }))
+vi.mock('@/services/api', () => ({ salesOpportunitiesService: sales, crmService: crm }))
+const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
+const replace = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ replace }) }))
+const ALL = ['sales_opportunities:read', 'sales_opportunities:write', 'crm.stages:write', 'crm.stages:delete']
+const perms = vi.hoisted(() => ({ keys: new Set<string>() }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: (r: string, a: string) => perms.keys.has(`${r}:${a}`) }) }))
+const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
+vi.mock('vue-sonner', () => ({ toast }))
+
+import CrmPipelineBoard from './CrmPipelineBoard.vue'
+
+const i18n = createI18n({ legacy: false, locale: 'pt-BR', messages: { 'pt-BR': pt } })
+const ok = (data: unknown) => Promise.resolve({ data: { data } })
+const stage = (id: string, position: number, name = id) => ({ id, pipeline_id: 'p1', name, color: '#0ea5e9', position, requires_direcionamento: false })
+const pipeline = { id: 'p1', name: 'Vendas', is_default: true, stages: [stage('s3', 2, 'Direcionada'), stage('s1', 0, 'Potencial'), stage('s2', 1, 'Orçamento')] }
+const deal = (id: string, stageId: string) => ({ id, stage_id: stageId, status: 'aberta', opened_at: '2026-12-08T10:00:00Z', opportunity_number: id })
+
+// vuedraggable stand-in: renders the slots; the tests play Sortable's part by emitting what it emits on a drop.
+const Draggable = defineComponent({
+  name: 'draggable',
+  props: ['modelValue', 'disabled', 'group', 'move', 'itemKey'],
+  emits: ['update:modelValue', 'start', 'end', 'change'],
+  template: `<div :data-disabled="String(!!disabled)"><slot name="header" /><template v-for="(el, i) in modelValue" :key="i"><slot name="item" :element="el" :index="i" /></template><slot name="footer" /></div>`,
+})
+
+function mountIt(props: Record<string, unknown> = {}) {
+  return mount(CrmPipelineBoard, {
+    props: { pipeline, filters: { unit_id: 'u1' }, stageTotals: { s1: { count: 7, value: 1234.5 } }, ...props },
+    global: {
+      plugins: [i18n],
+      stubs: {
+        SalesOpportunityCard: { props: ['opportunity'], template: '<div data-testid="card">{{ opportunity.id }}</div>' },
+        SalesOpportunityDialog: { props: ['opportunity', 'open', 'requiresDirecionamento'], template: '<div data-testid="dialog">{{ opportunity.id }}</div>' },
+        draggable: Draggable,
+        CrmStagePopover: { props: ['stage', 'canDelete'], template: '<button data-testid="stage-edit" />' },
+        DeleteCrmStageDialog: true,
+        PickContactForOpportunityDialog: { props: ['open'], emits: ['select'], template: '<div v-if="open" data-testid="pick-contact" />' },
+        CreateSalesOpportunityDialog: { props: ['open', 'contactId', 'stageId'], emits: ['created'], template: '<div v-if="open" data-testid="create-deal">{{ contactId }}|{{ stageId }}</div>' },
+      },
+    },
+  })
+}
+
+describe('CrmPipelineBoard', () => {
+  beforeEach(() => {
+    sales.list.mockReset()
+    sales.get.mockReset()
+    sales.moveToStage.mockReset()
+    replace.mockReset()
+    toast.error.mockReset()
+    perms.keys = new Set(ALL)
+    crm.createStage.mockReset()
+    crm.updateStage.mockReset()
+    crm.reorderStages.mockReset()
+    route.query = reactive({})
+    sales.list.mockImplementation((p: Record<string, string>) =>
+      ok({ opportunities: p.stage_id === 's1' ? [deal('d1', 's1')] : [], total: p.stage_id === 's1' ? 1 : 0, has_more: false }))
+  })
+
+  it('renders one column per stage, in pipeline order', async () => {
+    const w = mountIt()
+    await flushPromises()
+    expect(w.findAll('[data-stage-id]').map(c => c.attributes('data-stage-id'))).toEqual(['s1', 's2', 's3'])
+    expect(w.findAll('[data-testid="stage-header"] h3').map(h => h.text())).toEqual(['Potencial', 'Orçamento', 'Direcionada'])
+  })
+
+  it('takes the column count and value from the summary totals, zero when a stage has none', async () => {
+    const w = mountIt()
+    await flushPromises()
+    const counts = w.findAll('[data-testid="stage-count"]').map(c => c.text())
+    const values = w.findAll('[data-testid="stage-value"]').map(c => c.text().replace(/\s/g, ' '))
+    expect(counts).toEqual(['7', '0', '0'])
+    expect(values[0]).toBe('R$ 1.234,50')
+    expect(values[1]).toBe('R$ 0,00')
+  })
+
+  it('loads each column from the list: its stage, open deals only, with the screen filters', async () => {
+    const w = mountIt()
+    await flushPromises()
+    expect(sales.list).toHaveBeenCalledTimes(3)
+    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's1', status: 'aberta', unit_id: 'u1', offset: '0' }))
+    expect(w.find('[data-stage-id="s1"]').findAll('[data-testid="card"]').map(c => c.text())).toEqual(['d1'])
+  })
+
+  it('reloads the columns when the filters change', async () => {
+    const w = mountIt()
+    await flushPromises()
+    sales.list.mockClear()
+    await w.setProps({ filters: { task_overdue: 'true' } })
+    await flushPromises()
+    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's2', task_overdue: 'true' }))
+  })
+
+  it('opens ?opportunity=<id> in the popup and cleans the URL', async () => {
+    route.query = reactive({ pipeline: 'p1', opportunity: 'd9' })
+    sales.get.mockReturnValue(ok(deal('d9', 's2')))
+    const w = mountIt()
+    await flushPromises()
+    expect(replace).toHaveBeenCalledWith({ query: { pipeline: 'p1' } })
+    expect(sales.get).toHaveBeenCalledWith('d9')
+    expect(w.find('[data-testid="dialog"]').text()).toBe('d9')
+  })
+
+  // Drags d1 from Potencial (s1) to `to`: what Sortable does, as vuedraggable reports it.
+  async function drag(w: ReturnType<typeof mountIt>, to: 'col-s2' | 'won' | 'lost') {
+    const zone = (id: string) => w.findAllComponents(Draggable).filter(z => z.attributes('data-testid') === id)
+    const from = zone('stage-dropzone')[0]
+    const target = to === 'won' ? zone('drop-won')[0] : to === 'lost' ? zone('drop-lost')[0] : zone('stage-dropzone')[1]
+    const d1 = from.props('modelValue')[0]
+    from.vm.$emit('start', { oldIndex: 0 })
+    await w.vm.$nextTick()
+    from.vm.$emit('update:modelValue', [])
+    target.vm.$emit('update:modelValue', [d1])
+    target.vm.$emit('change', { added: { element: d1, newIndex: 0 } })
+    from.vm.$emit('change', { removed: { element: d1, oldIndex: 0 } })
+    from.vm.$emit('end')
+    await flushPromises()
+    return d1
+  }
+  const cardsIn = (w: ReturnType<typeof mountIt>, s: string) => w.find(`[data-stage-id="${s}"]`).findAll('[data-testid="card"]').map(c => c.text())
+
+  it('moves a dropped deal to the stage on the server, then asks for fresh totals', async () => {
+    sales.moveToStage.mockReturnValue(ok({ ...deal('d1', 's2') }))
+    const w = mountIt()
+    await flushPromises()
+    await drag(w, 'col-s2')
+    expect(sales.moveToStage).toHaveBeenCalledWith('d1', 's2')
+    expect(cardsIn(w, 's2')).toEqual(['d1'])
+    expect(cardsIn(w, 's1')).toEqual([])
+    expect(w.emitted('changed')).toHaveLength(1)
+  })
+
+  it('puts the card back in its stage when the server refuses the move, totals untouched', async () => {
+    sales.moveToStage.mockRejectedValue(new Error('boom'))
+    const w = mountIt()
+    await flushPromises()
+    await drag(w, 'col-s2')
+    expect(cardsIn(w, 's1')).toEqual(['d1'])
+    expect(cardsIn(w, 's2')).toEqual([])
+    expect(w.emitted('changed')).toBeUndefined()
+    expect(toast.error).toHaveBeenCalled()
+    expect(w.findAll('[data-testid="stage-count"]').map(c => c.text())).toEqual(['7', '0', '0'])
+  })
+
+  it('a stage that needs a direcionamento: the card goes back, the reason is shown and the card opens', async () => {
+    const needs = { ...pipeline, stages: pipeline.stages.map(s => s.id === 's2' ? { ...s, requires_direcionamento: true } : s) }
+    sales.moveToStage.mockRejectedValue(Object.assign(new Error('400'), { isAxiosError: true, response: { status: 400 } }))
+    const w = mountIt({ pipeline: needs })
+    await flushPromises()
+    await drag(w, 'col-s2')
+    expect(cardsIn(w, 's1')).toEqual(['d1'])
+    expect(toast.error).toHaveBeenCalledWith(pt.sales.direcionamentoRequired)
+    expect(w.find('[data-testid="dialog"]').text()).toBe('d1')
+  })
+
+  it('shows Ganho/Perdido only while a card is dragged', async () => {
+    const w = mountIt()
+    await flushPromises()
+    const shown = () => !w.find('[data-testid="outcome-zones"]').attributes('style')?.includes('display: none')
+    expect(shown()).toBe(false)
+    const first = w.findAllComponents(Draggable).find(z => z.attributes('data-testid') === 'stage-dropzone')!
+    first.vm.$emit('start', { oldIndex: 0 })
+    await w.vm.$nextTick()
+    expect(shown()).toBe(true)
+    first.vm.$emit('end')
+    await w.vm.$nextTick()
+    expect(shown()).toBe(false)
+  })
+
+  it('dropping on Ganho only asks to convert: no request, the card stays in its stage', async () => {
+    const w = mountIt()
+    await flushPromises()
+    const d1 = await drag(w, 'won')
+    expect(w.emitted('convert')).toEqual([[d1]])
+    expect(sales.moveToStage).not.toHaveBeenCalled()
+    expect(cardsIn(w, 's1')).toEqual(['d1'])
+  })
+
+  it('dropping on Perdido only asks to lose: no request, the card stays in its stage', async () => {
+    const w = mountIt()
+    await flushPromises()
+    const d1 = await drag(w, 'lost')
+    expect(w.emitted('lose')).toEqual([[d1]])
+    expect(sales.moveToStage).not.toHaveBeenCalled()
+    expect(cardsIn(w, 's1')).toEqual(['d1'])
+  })
+
+  it('without sales write the cards cannot be dragged', async () => {
+    perms.keys = new Set(['sales_opportunities:read'])
+    const w = mountIt()
+    await flushPromises()
+    expect(w.findAll('[data-testid="stage-dropzone"]').map(z => z.attributes('data-disabled'))).toEqual(['true', 'true', 'true'])
+  })
+
+  // --- Stages --------------------------------------------------------------------------------------------------
+  const body = (name: string) => ({ name, color: '#0ea5e9', requires_direcionamento: false, sla_days: null })
+
+  it('the "+" after a column creates the stage at that position, then reloads the pipeline', async () => {
+    crm.createStage.mockReturnValue(ok({}))
+    const w = mountIt()
+    await flushPromises()
+    await w.findAll('[data-testid="stage-add"]')[0].trigger('click')
+    const input = w.find('[data-testid="stage-new-name"]')
+    await input.setValue('  Proposta  ')
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(crm.createStage).toHaveBeenCalledWith('p1', expect.objectContaining({ name: 'Proposta', position: 1, requires_direcionamento: false }))
+    expect(crm.createStage.mock.calls[0][1].color).toMatch(/^#[0-9a-f]{6}$/)
+    expect(w.emitted('reload')).toHaveLength(1)
+  })
+
+  it('Esc on the new stage field creates nothing', async () => {
+    const w = mountIt()
+    await flushPromises()
+    await w.findAll('[data-testid="stage-add"]')[1].trigger('click')
+    const input = w.find('[data-testid="stage-new-name"]')
+    await input.setValue('Proposta')
+    await input.trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(w.find('[data-testid="stage-new-name"]').exists()).toBe(false)
+    expect(crm.createStage).not.toHaveBeenCalled()
+  })
+
+  it('clicking the name renames it with updateStage (the other fields kept); Esc cancels', async () => {
+    crm.updateStage.mockReturnValue(ok({}))
+    const w = mountIt()
+    await flushPromises()
+    await w.find('[data-stage-id="s2"] h3').trigger('click')
+    let input = w.find('[data-testid="stage-rename"]')
+    await input.setValue('Cancelado')
+    await input.trigger('keydown', { key: 'Escape' })
+    await input.trigger('blur')
+    await flushPromises()
+    expect(crm.updateStage).not.toHaveBeenCalled()
+    expect(w.find('[data-stage-id="s2"] h3').text()).toBe('Orçamento')
+
+    await w.find('[data-stage-id="s2"] h3').trigger('click')
+    input = w.find('[data-testid="stage-rename"]')
+    await input.setValue('Proposta')
+    await input.trigger('keydown', { key: 'Enter' })
+    await input.trigger('blur') // the field goes away after Enter: no second save
+    await flushPromises()
+    expect(crm.updateStage).toHaveBeenCalledTimes(1)
+    expect(crm.updateStage).toHaveBeenCalledWith('s2', body('Proposta'))
+    expect(w.emitted('reload')).toHaveLength(1)
+  })
+
+  async function dragColumn(w: ReturnType<typeof mountIt>) {
+    const outer = w.findAllComponents(Draggable).find(z => z.attributes('data-testid') === 'stage-columns')!
+    const cols = [...outer.props('modelValue')]
+    outer.vm.$emit('update:modelValue', [cols[2], cols[0], cols[1]])
+    outer.vm.$emit('change', { moved: { element: cols[2], oldIndex: 2, newIndex: 0 } })
+    await flushPromises()
+  }
+  const order = (w: ReturnType<typeof mountIt>) => w.findAll('[data-stage-id]').map(c => c.attributes('data-stage-id'))
+
+  it('dragging a header sends the whole new order, then reloads', async () => {
+    crm.reorderStages.mockReturnValue(ok({}))
+    const w = mountIt()
+    await flushPromises()
+    await dragColumn(w)
+    expect(crm.reorderStages).toHaveBeenCalledWith('p1', ['s3', 's1', 's2'])
+    expect(order(w)).toEqual(['s3', 's1', 's2'])
+    expect(w.emitted('reload')).toHaveLength(1)
+  })
+
+  it('a refused reorder puts the columns back', async () => {
+    crm.reorderStages.mockRejectedValue(new Error('400'))
+    const w = mountIt()
+    await flushPromises()
+    await dragColumn(w)
+    expect(order(w)).toEqual(['s1', 's2', 's3'])
+    expect(toast.error).toHaveBeenCalled()
+    expect(w.emitted('reload')).toBeUndefined()
+  })
+
+  it('without crm.stages:write: no "+", no pencil, no rename, no header drag', async () => {
+    perms.keys = new Set(['sales_opportunities:read', 'sales_opportunities:write'])
+    const w = mountIt()
+    await flushPromises()
+    expect(w.find('[data-testid="stage-add"]').exists()).toBe(false)
+    expect(w.find('[data-testid="stage-edit"]').exists()).toBe(false)
+    await w.find('[data-stage-id="s1"] h3').trigger('click')
+    expect(w.find('[data-testid="stage-rename"]').exists()).toBe(false)
+    const outer = w.findAllComponents(Draggable).find(z => z.attributes('data-testid') === 'stage-columns')!
+    expect(outer.attributes('data-disabled')).toBe('true')
+  })
+
+  // --- Quick deal ----------------------------------------------------------------------------------------------
+  async function quickDeal(w: ReturnType<typeof mountIt>, created: Record<string, unknown>) {
+    await w.find('[data-stage-id="s2"] [data-testid="quick-deal"]').trigger('click')
+    expect(w.find('[data-testid="pick-contact"]').exists()).toBe(true)
+    const pick_contact = w.findComponent('[data-testid="pick-contact"]') as VueWrapper
+    pick_contact.vm.$emit('select', 'c9')
+    await flushPromises()
+    expect(w.find('[data-testid="create-deal"]').text()).toBe('c9|s2')
+    const create_deal = w.findComponent('[data-testid="create-deal"]') as VueWrapper
+    create_deal.vm.$emit('created', created)
+    await flushPromises()
+  }
+
+  it('quick deal: contact, then the create dialog in that stage; the new deal tops the column', async () => {
+    sales.list.mockImplementation((p: Record<string, string>) =>
+      ok({ opportunities: p.stage_id === 's2' ? [deal('d2', 's2')] : [], total: 0, has_more: false }))
+    const w = mountIt()
+    await flushPromises()
+    await quickDeal(w, { ...deal('d9', 's2'), existing: false })
+    expect(cardsIn(w, 's2')).toEqual(['d9', 'd2'])
+    expect(w.emitted('changed')).toHaveLength(1)
+  })
+
+  it('quick deal for a contact that already has an open deal: no new card, that deal is opened', async () => {
+    const w = mountIt()
+    await flushPromises()
+    await quickDeal(w, { ...deal('d1', 's1'), existing: true })
+    expect(cardsIn(w, 's2')).toEqual([])
+    expect(cardsIn(w, 's1')).toEqual(['d1'])
+    expect(w.find('[data-testid="dialog"]').text()).toBe('d1')
+    expect(w.emitted('changed')).toBeUndefined()
+  })
+
+  it('no quick deal without sales write', async () => {
+    perms.keys = new Set(['sales_opportunities:read'])
+    const w = mountIt()
+    await flushPromises()
+    expect(w.find('[data-testid="quick-deal"]').exists()).toBe(false)
+  })
+
+  it('no quick deal on a stage that requires a direcionamento (a new deal has none)', async () => {
+    const needs = { ...pipeline, stages: pipeline.stages.map(s => s.id === 's3' ? { ...s, requires_direcionamento: true } : s) }
+    const w = mountIt({ pipeline: needs })
+    await flushPromises()
+    expect(w.find('[data-stage-id="s3"] [data-testid="quick-deal"]').exists()).toBe(false)
+    expect(w.find('[data-stage-id="s1"] [data-testid="quick-deal"]').exists()).toBe(true)
+  })
+
+  it('after a move, "load more" continues from the right place in both columns', async () => {
+    sales.list.mockImplementation((p: Record<string, string>) =>
+      ok({ opportunities: p.stage_id === 's1' ? [deal('d1', 's1')] : p.stage_id === 's2' ? [deal('d2', 's2')] : [], total: 30, has_more: p.stage_id !== 's3' }))
+    sales.moveToStage.mockReturnValue(ok({ ...deal('d1', 's2') }))
+    const w = mountIt()
+    await flushPromises()
+    await drag(w, 'col-s2')
+    sales.list.mockClear()
+    await w.find('[data-stage-id="s1"] [data-testid="load-more"]').trigger('click')
+    await w.find('[data-stage-id="s2"] [data-testid="load-more"]').trigger('click')
+    await flushPromises()
+    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's1', offset: '0' }))
+    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's2', offset: '2' }))
+  })
+})

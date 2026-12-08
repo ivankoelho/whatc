@@ -37,7 +37,24 @@ import (
 // already-open opportunity must not reassign it away from whoever already
 // owns it (same "reassigning the contact never moves this opportunity"
 // invariant the chatbot path already relies on).
-func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceTransferID *uuid.UUID, source models.SalesOpportunityEventSource, interest string, estimatedValue *float64, assignedUserIDOverride *uuid.UUID, apply ...func(*models.SalesOpportunity)) (*models.SalesOpportunity, error) {
+//
+// stageID, when non-nil, is the stage a NEW opportunity starts in (the board's "+ Negócio rápido", CRM etapa 5)
+// instead of the default pipeline's first one. It must be a live stage of the contact's organization
+// (errChosenStageGone otherwise, also when it is deleted before the insert locks it); a retriggered opportunity
+// keeps its own stage.
+func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceTransferID *uuid.UUID, source models.SalesOpportunityEventSource, interest string, estimatedValue *float64, assignedUserIDOverride *uuid.UUID, stageID *uuid.UUID, apply ...func(*models.SalesOpportunity)) (*models.SalesOpportunity, bool, error) {
+	var chosen *models.CRMStage
+	if stageID != nil {
+		var s models.CRMStage
+		if err := a.DB.Where("id = ? AND organization_id = ?", *stageID, contact.OrganizationID).First(&s).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, false, errChosenStageGone
+			}
+			return nil, false, err
+		}
+		chosen = &s
+	}
+
 	var existing models.SalesOpportunity
 	err := a.DB.Where("organization_id = ? AND contact_id = ? AND status = ?",
 		contact.OrganizationID, contact.ID, models.SalesOpportunityStatusAberta).
@@ -49,12 +66,15 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 			Type:               models.SalesOpportunityEventRetriggered,
 			Source:             source,
 		}).Error; err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return &existing, nil
+		return &existing, true, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
+		return nil, false, err
+	}
+	if chosen != nil && chosen.RequiresDirecionamento && a.salesDirecionamentoEnabled(contact.OrganizationID) {
+		return nil, false, errChosenStageNeedsDirecionamento // moving there needs one too (ChangeSalesOpportunityStage)
 	}
 
 	assignedUserID := contact.AssignedUserID
@@ -75,10 +95,17 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 	// A new opportunity starts in the first stage of the default pipeline (CRM etapa 3). With no pipeline (never
 	// the case after the boot migration) stage_id stays nil and the DB trigger maps the enum as before.
 	if stages, err := defaultPipelineStages(a.DB, contact.OrganizationID); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
+		return nil, false, err
 	} else if len(stages) > 0 {
 		opp.StageID = &stages[0].ID
 		opp.Stage = legacyStageFor(stages, stages[0].ID)
+	}
+	if chosen != nil {
+		stages, err := pipelineStages(a.DB, contact.OrganizationID, chosen.PipelineID)
+		if err != nil {
+			return nil, false, err
+		}
+		opp.StageID, opp.Stage = &chosen.ID, legacyStageFor(stages, chosen.ID)
 	}
 	// apply fills extra fields of a genuinely NEW opportunity (quantity, unit); like
 	// interest and value, they are ignored when an open one is merely retriggered.
@@ -89,6 +116,9 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 	txErr := a.DB.Transaction(func(tx *gorm.DB) error {
 		if opp.StageID != nil {
 			err := lockLiveStage(tx, *opp.StageID)
+			if errors.Is(err, gorm.ErrRecordNotFound) && chosen != nil { // the chosen column is gone: never another one
+				return errChosenStageGone
+			}
 			if errors.Is(err, gorm.ErrRecordNotFound) { // the first stage was deleted meanwhile: take the new first one
 				stages, serr := defaultPipelineStages(tx, contact.OrganizationID)
 				if serr != nil || len(stages) == 0 {
@@ -125,7 +155,7 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 			if err := a.DB.Where("organization_id = ? AND contact_id = ? AND status = ?",
 				contact.OrganizationID, contact.ID, models.SalesOpportunityStatusAberta).
 				First(&winner).Error; err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			if err := a.DB.Create(&models.SalesOpportunityEvent{
 				OrganizationID:     contact.OrganizationID,
@@ -133,14 +163,14 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 				Type:               models.SalesOpportunityEventRetriggered,
 				Source:             source,
 			}).Error; err != nil {
-				return nil, err
+				return nil, false, err
 			}
-			return &winner, nil
+			return &winner, true, nil
 		}
-		return nil, txErr
+		return nil, false, txErr
 	}
 
-	return &opp, nil
+	return &opp, false, nil
 }
 
 type createSalesOpportunityRequest struct {
@@ -149,9 +179,17 @@ type createSalesOpportunityRequest struct {
 	EstimatedValue    *float64  `json:"estimated_value"`
 	EstimatedQuantity *float64  `json:"estimated_quantity"`
 	UnitOfMeasure     *string   `json:"unit_of_measure"`
+	// StageID opens the opportunity in that stage instead of the first one (CRM etapa 5, "+ Negócio rápido").
+	StageID string `json:"stage_id"`
 	// No realized_* here on purpose: nothing has been realized when an
 	// opportunity opens. They are set on conversion (or by X2 reconciliation).
 }
+
+// errChosenStageGone: the stage a new opportunity was asked to start in is not a live stage of its organization.
+var errChosenStageGone = errors.New("chosen stage is not a live stage of the organization")
+
+// errChosenStageNeedsDirecionamento: the chosen stage requires a direcionamento, which a new deal does not have yet.
+var errChosenStageNeedsDirecionamento = errors.New("chosen stage requires a direcionamento")
 
 // CreateSalesOpportunity lets an agent open a funnel entry by hand from the
 // contact's panel, instead of waiting for the chatbot's create_opportunity
@@ -187,16 +225,36 @@ func (a *App) CreateSalesOpportunity(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "unit_of_measure must be one of: UN, M, M2, KG, PCT, CX", nil, "")
 	}
 
-	opp, err := a.createOrRetriggerSalesOpportunity(contact, nil, models.SalesOpportunityEventSourceManual, req.Interest, req.EstimatedValue, &userID, func(o *models.SalesOpportunity) {
+	var stageID *uuid.UUID
+	if req.StageID != "" {
+		id, perr := uuid.Parse(req.StageID)
+		if perr != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid stage_id", nil, "")
+		}
+		stageID = &id
+	}
+
+	opp, existing, err := a.createOrRetriggerSalesOpportunity(contact, nil, models.SalesOpportunityEventSourceManual, req.Interest, req.EstimatedValue, &userID, stageID, func(o *models.SalesOpportunity) {
 		o.EstimatedQuantity = req.EstimatedQuantity
 		o.UnitOfMeasure = unit
 	})
+	if errors.Is(err, errChosenStageGone) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "stage_id must be a live stage of this organization", nil, "")
+	}
+	if errors.Is(err, errChosenStageNeedsDirecionamento) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "This stage requires a direcionamento; create the deal in an earlier stage", nil, "")
+	}
 	if err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create opportunity", nil, "")
 	}
 
 	a.DB.Preload("Contact").First(opp, "id = ?", opp.ID)
-	return r.SendEnvelope(opp)
+	// existing (additive): the contact already had an open deal, returned unchanged. The CRM board uses it to say so
+	// and open that deal instead of showing a "new" card.
+	return r.SendEnvelope(struct {
+		*models.SalesOpportunity
+		Existing bool `json:"existing"`
+	}{opp, existing})
 }
 
 // assignOpenSalesOpportunityToAgent mirrors, for a contact's open funnel
@@ -621,6 +679,8 @@ type updateSalesOpportunityDetailsRequest struct {
 type salesFeatures struct {
 	XProcess       bool `json:"xprocess"`
 	Direcionamento bool `json:"direcionamento"`
+	// SLA: the organization's sales SLA switch (the stage editor warns that sla_days do nothing while it is off).
+	SLA bool `json:"sla"`
 }
 
 // salesDirecionamentoEnabled: on unless the organization turned it off (the default keeps the retail flow as it was).
@@ -644,7 +704,11 @@ func (a *App) GetSalesFeatures(r *fastglue.Request) error {
 	}
 	var n int64
 	a.DB.Model(&models.XProcessIntegration{}).Where("organization_id = ? AND is_active = ?", orgID, true).Count(&n)
-	return r.SendEnvelope(salesFeatures{XProcess: n > 0, Direcionamento: a.salesDirecionamentoEnabled(orgID)})
+	sla := false
+	if s, err := a.getChatbotSettingsCached(orgID, ""); err == nil {
+		sla = s.SLA.SalesOpportunityEnabled
+	}
+	return r.SendEnvelope(salesFeatures{XProcess: n > 0, Direcionamento: a.salesDirecionamentoEnabled(orgID), SLA: sla})
 }
 
 // validateSalesQuantities checks the numeric fields of a request and returns the

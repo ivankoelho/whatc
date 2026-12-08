@@ -193,7 +193,7 @@ export interface XProcessIntegrationStatus {
 // Which parts of the sales screens this organization uses (the X2 order needs the integration; direcionamento is a
 // retail funnel rule that can be switched off in Settings).
 export const salesFeaturesService = {
-  get: () => api.get<{ data: { xprocess: boolean; direcionamento: boolean } }>('/sales-features'),
+  get: () => api.get<{ data: { xprocess: boolean; direcionamento: boolean; sla: boolean } }>('/sales-features'),
 }
 
 export const xprocessIntegrationService = {
@@ -2007,6 +2007,8 @@ export interface SalesOpportunity {
   source_transfer_id?: string
   assigned_user_id?: string
   stage: SalesOpportunityStage
+  // The CRM stage (source of truth since CRM etapa 3); `stage` is the legacy enum kept in step.
+  stage_id: string
   status: SalesOpportunityStatus
   interest?: string
   estimated_value?: number
@@ -2077,6 +2079,8 @@ export interface SalesSummary {
   valor_prospecto: number
   valor_convertido: number
   valor_perdido: number
+  /** Only with pipeline_id: open deals per stage, same scope and filters as the list. */
+  stages?: { stage_id: string; count: number; value: number }[]
 }
 
 export const salesOpportunitiesService = {
@@ -2088,14 +2092,18 @@ export const salesOpportunitiesService = {
   summary: (params?: Record<string, string>) =>
     api.get<ApiEnvelope<SalesSummary>>('/sales-opportunities/summary', { params }),
   scope: () => api.get<ApiEnvelope<SalesScopeInfo>>('/sales-opportunities/scope'),
-  create: (data: { contact_id: string; interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string }) =>
-    api.post<ApiEnvelope<SalesOpportunity>>('/sales-opportunities', data),
+  create: (data: { contact_id: string; interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string; stage_id?: string }) =>
+    // existing: the contact already had an open deal, returned unchanged (no new deal, stage kept).
+    api.post<ApiEnvelope<SalesOpportunity & { existing?: boolean }>>('/sales-opportunities', data),
   // Permanent delete, regardless of stage/status — super admin only, the
   // backend 403s anyone else even with sales_opportunities:delete granted.
   delete: (id: string) => api.delete<ApiEnvelope<{ deleted: boolean }>>(`/sales-opportunities/${id}`),
   get: (id: string) => api.get<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}`),
   changeStage: (id: string, stage: SalesOpportunityStage) =>
     api.put<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/stage`, { stage }),
+  /** CRM board: move to a stage by id (400 when it is gone or belongs to another pipeline). */
+  moveToStage: (id: string, stageId: string) =>
+    api.put<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/stage`, { stage_id: stageId }),
   changeDirecionamento: (id: string, direcionamento: SalesDirecionamento) =>
     api.put<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/direcionamento`, { direcionamento }),
   updateDetails: (id: string, details: { interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string; realized_value?: number; realized_quantity?: number; invoice_number?: string; order_number?: string; next_task_at?: string; next_task_note?: string }) =>
@@ -2106,6 +2114,48 @@ export const salesOpportunitiesService = {
     api.post<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/lose`, { loss_reason: lossReason, loss_notes: lossNotes }),
   listEvents: (id: string) =>
     api.get<ApiEnvelope<{ events: SalesOpportunityEvent[] }>>(`/sales-opportunities/${id}/events`),
+}
+
+// CRM pipelines and their editable stages (CRM etapa 4 API). Won/lost are not stages: they stay the opportunity status.
+export interface CRMStage {
+  id: string
+  pipeline_id: string
+  name: string
+  color: string
+  position: number
+  requires_direcionamento: boolean
+  sla_days?: number
+  /** The legacy enum value this stage stands for; absent on user-made stages. */
+  legacy_key?: SalesOpportunityStage
+}
+
+export interface CRMPipeline {
+  id: string
+  name: string
+  is_default: boolean
+  stages: CRMStage[]
+}
+
+/** Body of create/update: update replaces all of these; position is create-only (omitted = last). */
+export interface CRMStageInput {
+  name: string
+  color: string
+  requires_direcionamento: boolean
+  sla_days?: number | null
+  position?: number
+}
+
+export const crmService = {
+  pipelines: () => api.get<ApiEnvelope<{ pipelines: CRMPipeline[] }>>('/crm/pipelines'),
+  createStage: (pipelineId: string, data: CRMStageInput) =>
+    api.post<ApiEnvelope<CRMStage>>(`/crm/pipelines/${pipelineId}/stages`, data),
+  updateStage: (id: string, data: CRMStageInput) => api.put<ApiEnvelope<CRMStage>>(`/crm/stages/${id}`, data),
+  /** ids: every live stage of the pipeline, in the new order. */
+  reorderStages: (pipelineId: string, ids: string[]) =>
+    api.put<ApiEnvelope<{ ids: string[] }>>(`/crm/pipelines/${pipelineId}/stages/order`, { ids }),
+  deleteStage: (id: string, moveToStageId?: string) =>
+    api.delete<ApiEnvelope<{ deleted: boolean; moved_deals: number }>>(`/crm/stages/${id}`,
+      { params: moveToStageId ? { move_to_stage_id: moveToStageId } : undefined }),
 }
 
 // X2 (XProcess) pedido/documento link on a sales opportunity — Task 8's

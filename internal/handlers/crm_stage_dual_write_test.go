@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/valyala/fasthttp"
+	"github.com/zerodha/fastglue"
 	"gorm.io/gorm"
 )
 
@@ -334,4 +335,159 @@ func TestCRMDualWrite_LegacyPathsWithCustomStage(t *testing.T) {
 	require.NoError(t, f.app.LoseSalesOpportunity(lose))
 	require.Equal(t, fasthttp.StatusOK, lose.RequestCtx.Response.StatusCode(), string(lose.RequestCtx.Response.Body()))
 	assert.Equal(t, models.SalesOpportunityStatusPerdida, reload(t, f.app.DB, opp2.ID).Status)
+}
+
+// CRM etapa 5 (D1): "+ Negócio rápido" creates the deal straight in the column's stage.
+
+func (f *crmFixture) createIn(t *testing.T, userID uuid.UUID, stageID string) (*fastglue.Request, uuid.UUID) {
+	t.Helper()
+	req := testutil.NewJSONRequest(t, map[string]any{"contact_id": f.contact.ID.String(), "interest": "Porcelanato", "stage_id": stageID})
+	testutil.SetAuthContext(req, f.org.ID, userID)
+	require.NoError(t, f.app.CreateSalesOpportunity(req))
+	var out struct {
+		ID uuid.UUID `json:"id"`
+	}
+	if testutil.GetResponseStatusCode(req) == fasthttp.StatusOK {
+		testutil.ParseEnvelopeResponse(t, req, &out)
+	}
+	return req, out.ID
+}
+
+func (f *crmFixture) events(t *testing.T, oppID uuid.UUID, typ models.SalesOpportunityEventType) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, f.app.DB.Model(&models.SalesOpportunityEvent{}).
+		Where("sales_opportunity_id = ? AND type = ?", oppID, typ).Count(&n).Error)
+	return n
+}
+
+func TestCRMCreateInStage_LandsInTheChosenStage(t *testing.T) {
+	f := newCRMFixture(t)
+	visita := f.addStage(t, "Visita", 5, false, nil)
+	req, id := f.createIn(t, f.agent.ID, visita.ID.String())
+	require.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+	opp := reload(t, f.app.DB, id)
+	require.NotNil(t, opp.StageID)
+	assert.Equal(t, visita.ID, *opp.StageID)
+	assert.Equal(t, models.SalesOpportunityStageDirecionada, opp.Stage, "legacy enum: nearest legacy stage to its left")
+	assert.EqualValues(t, 1, f.events(t, id, models.SalesOpportunityEventOpened), "one opened event, no extra move")
+	assert.EqualValues(t, 0, f.events(t, id, models.SalesOpportunityEventStageChanged))
+	assert.False(t, existingFlag(t, req))
+}
+
+// existingFlag reads the create response's "existing" (the contact's open deal came back instead of a new one).
+func existingFlag(t *testing.T, req *fastglue.Request) bool {
+	t.Helper()
+	var out struct {
+		ID       uuid.UUID `json:"id"`
+		Existing bool      `json:"existing"`
+	}
+	testutil.ParseEnvelopeResponse(t, req, &out)
+	require.NotEqual(t, uuid.Nil, out.ID, "the deal itself is still the response body")
+	return out.Existing
+}
+
+func TestCRMCreateInStage_RejectsForeignDeletedAndMalformedStages(t *testing.T) {
+	f := newCRMFixture(t)
+	other := testutil.CreateTestOrganization(t, f.app.DB)
+	var foreign models.CRMStage
+	require.NoError(t, f.app.DB.Where("organization_id = ?", other.ID).Order("position").First(&foreign).Error)
+	gone := f.addStage(t, "Antiga", 5, false, nil)
+	require.NoError(t, f.app.DB.Delete(&gone).Error)
+
+	for name, stageID := range map[string]string{"foreign": foreign.ID.String(), "deleted": gone.ID.String(), "malformed": "nope"} {
+		req, _ := f.createIn(t, f.agent.ID, stageID)
+		assert.Equal(t, fasthttp.StatusBadRequest, testutil.GetResponseStatusCode(req), name)
+	}
+	var n int64
+	require.NoError(t, f.app.DB.Model(&models.SalesOpportunity{}).Where("contact_id = ?", f.contact.ID).Count(&n).Error)
+	assert.Zero(t, n, "nothing is created on a rejected stage")
+}
+
+// The one-open-deal-per-contact rule wins: the existing deal comes back untouched, in its own stage.
+func TestCRMCreateInStage_ExistingOpenDealKeepsItsStage(t *testing.T) {
+	f := newCRMFixture(t)
+	existing := f.create(t)
+	req, id := f.createIn(t, f.agent.ID, f.stages[2].ID.String())
+	require.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, existing.ID, id)
+	assert.Equal(t, f.stages[0].ID, *reload(t, f.app.DB, id).StageID, "stage of the existing deal is not changed")
+	assert.EqualValues(t, 1, f.events(t, id, models.SalesOpportunityEventRetriggered))
+	assert.True(t, existingFlag(t, req))
+}
+
+func TestCRMCreateInStage_ConcurrentCreatesMakeOneDeal(t *testing.T) {
+	f := newCRMFixture(t)
+	const n = 10
+	ids := make([]uuid.UUID, n)
+	codes := make([]int, n)
+	existing := make([]bool, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			req, id := f.createIn(t, f.agent.ID, f.stages[i%2].ID.String()) // stages[2] (Direcionada) refuses new deals
+			ids[i], codes[i] = id, testutil.GetResponseStatusCode(req)
+			if codes[i] == fasthttp.StatusOK {
+				existing[i] = existingFlag(t, req)
+			}
+		}(i)
+	}
+	wg.Wait()
+	var open []models.SalesOpportunity
+	require.NoError(t, f.app.DB.Where("contact_id = ? AND status = ?", f.contact.ID, models.SalesOpportunityStatusAberta).Find(&open).Error)
+	require.Len(t, open, 1)
+	for i := range ids {
+		assert.Equal(t, fasthttp.StatusOK, codes[i])
+		assert.Equal(t, open[0].ID, ids[i], "every caller gets the single open deal")
+	}
+	assert.EqualValues(t, 1, f.events(t, open[0].ID, models.SalesOpportunityEventOpened))
+	assert.EqualValues(t, n-1, f.events(t, open[0].ID, models.SalesOpportunityEventRetriggered))
+	assert.EqualValues(t, 0, f.events(t, open[0].ID, models.SalesOpportunityEventStageChanged))
+	created := 0
+	for _, e := range existing {
+		if !e {
+			created++
+		}
+	}
+	assert.Equal(t, 1, created, "exactly one caller is told it created the deal; the others get existing=true")
+}
+
+// A new deal has no direcionamento, so it can't start in a stage that requires one (moving there would be refused
+// too). The contact's existing deal still comes back, unchanged; with the organization's switch off it is allowed.
+func TestCRMCreateInStage_StageThatNeedsDirecionamento(t *testing.T) {
+	f := newCRMFixture(t)
+	direcionada := f.stages[2]
+	require.True(t, direcionada.RequiresDirecionamento)
+
+	req, _ := f.createIn(t, f.agent.ID, direcionada.ID.String())
+	testutil.AssertErrorResponse(t, req, fasthttp.StatusBadRequest, "requires a direcionamento")
+	var n int64
+	require.NoError(t, f.app.DB.Model(&models.SalesOpportunity{}).Where("contact_id = ?", f.contact.ID).Count(&n).Error)
+	assert.Zero(t, n, "nothing created")
+
+	existing := f.create(t)
+	req, id := f.createIn(t, f.agent.ID, direcionada.ID.String())
+	require.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, existing.ID, id)
+	assert.True(t, existingFlag(t, req))
+	assert.Equal(t, f.stages[0].ID, *reload(t, f.app.DB, id).StageID)
+}
+
+func TestCRMCreateInStage_StageThatNeedsDirecionamento_SwitchOff(t *testing.T) {
+	f := newCRMFixture(t)
+	require.NoError(t, f.app.DB.Model(f.org).Update("settings", models.JSONB{"sales_direcionamento_enabled": false}).Error)
+	req, id := f.createIn(t, f.agent.ID, f.stages[2].ID.String())
+	require.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, f.stages[2].ID, *reload(t, f.app.DB, id).StageID)
+	assert.False(t, existingFlag(t, req))
+}
+
+func TestCRMCreateInStage_NeedsSalesWrite(t *testing.T) {
+	f := newCRMFixture(t)
+	role := testutil.CreateTestRoleWithKeys(t, f.app.DB, f.org.ID, "consulta", []string{"sales_opportunities:read"})
+	reader := testutil.CreateTestUser(t, f.app.DB, f.org.ID, testutil.WithRoleID(&role.ID))
+	req, _ := f.createIn(t, reader.ID, f.stages[1].ID.String())
+	assert.Equal(t, fasthttp.StatusForbidden, testutil.GetResponseStatusCode(req))
 }
