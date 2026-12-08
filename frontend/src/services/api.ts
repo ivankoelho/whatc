@@ -193,7 +193,7 @@ export interface XProcessIntegrationStatus {
 // Which parts of the sales screens this organization uses (the X2 order needs the integration; direcionamento is a
 // retail funnel rule that can be switched off in Settings).
 export const salesFeaturesService = {
-  get: () => api.get<{ data: { xprocess: boolean; direcionamento: boolean } }>('/sales-features'),
+  get: () => api.get<{ data: { xprocess: boolean; direcionamento: boolean; sla: boolean } }>('/sales-features'),
 }
 
 export const xprocessIntegrationService = {

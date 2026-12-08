@@ -665,6 +665,8 @@ type updateSalesOpportunityDetailsRequest struct {
 type salesFeatures struct {
 	XProcess       bool `json:"xprocess"`
 	Direcionamento bool `json:"direcionamento"`
+	// SLA: the organization's sales SLA switch (the stage editor warns that sla_days do nothing while it is off).
+	SLA bool `json:"sla"`
 }
 
 // salesDirecionamentoEnabled: on unless the organization turned it off (the default keeps the retail flow as it was).
@@ -688,7 +690,11 @@ func (a *App) GetSalesFeatures(r *fastglue.Request) error {
 	}
 	var n int64
 	a.DB.Model(&models.XProcessIntegration{}).Where("organization_id = ? AND is_active = ?", orgID, true).Count(&n)
-	return r.SendEnvelope(salesFeatures{XProcess: n > 0, Direcionamento: a.salesDirecionamentoEnabled(orgID)})
+	sla := false
+	if s, err := a.getChatbotSettingsCached(orgID, ""); err == nil {
+		sla = s.SLA.SalesOpportunityEnabled
+	}
+	return r.SendEnvelope(salesFeatures{XProcess: n > 0, Direcionamento: a.salesDirecionamentoEnabled(orgID), SLA: sla})
 }
 
 // validateSalesQuantities checks the numeric fields of a request and returns the

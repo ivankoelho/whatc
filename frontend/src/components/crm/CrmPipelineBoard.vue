@@ -10,12 +10,14 @@ import { formatCurrency } from '@/lib/currency'
 import { byOpenedAtDesc, cardOrder, placePreview } from '@/lib/board-order'
 import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
-import { Trophy, XCircle } from 'lucide-vue-next'
+import { Plus, Trophy, XCircle } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
-import { salesOpportunitiesService } from '@/services/api'
+import { crmService, salesOpportunitiesService } from '@/services/api'
 import type { CRMPipeline, CRMStage, SalesOpportunity } from '@/services/api'
 import SalesOpportunityCard from '@/components/sales/SalesOpportunityCard.vue'
 import SalesOpportunityDialog from '@/components/sales/SalesOpportunityDialog.vue'
+import CrmStagePopover from './CrmStagePopover.vue'
+import DeleteCrmStageDialog from './DeleteCrmStageDialog.vue'
 
 // The CRM board (CRM › Negócios): one column per stage of the pipeline, open deals only. Won/lost are the deal's
 // status, not stages: while a card is dragged, two drop zones (Ganho, Perdido) show at the bottom, and dropping there
@@ -40,6 +42,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const authStore = useAuthStore()
 const canMoveDeals = computed(() => authStore.hasPermission('sales_opportunities', 'write'))
+const canEditStages = computed(() => authStore.hasPermission('crm.stages', 'write'))
+const canDeleteStages = computed(() => authStore.hasPermission('crm.stages', 'delete'))
 const PAGE_SIZE = 20
 
 interface Column {
@@ -177,6 +181,76 @@ function onOutcomeDrop(kind: 'convert' | 'lose', evt: { added?: { element: Sales
   else emit('lose', opp)
 }
 
+// --- Stages (crm.stages) -----------------------------------------------------------------------------------------
+// Every change goes to the server, which validates, audits and keeps the SLA/legacy rules; then the screen reloads
+// the pipeline (reload), so the board always shows the stages as saved.
+function stageInput(stage: CRMStage, name = stage.name) {
+  return { name, color: stage.color, requires_direcionamento: stage.requires_direcionamento, sla_days: stage.sla_days ?? null }
+}
+
+// Rename: click the name, Enter (or leaving the field) saves, Esc cancels.
+const renaming = ref<string | null>(null)
+const renameValue = ref('')
+function startRename(stage: CRMStage) {
+  if (!canEditStages.value) return
+  renaming.value = stage.id
+  renameValue.value = stage.name
+}
+async function saveRename(stage: CRMStage) {
+  if (renaming.value !== stage.id) return // already cancelled (Esc) or saved (Enter, then blur)
+  renaming.value = null
+  const name = renameValue.value.trim()
+  if (!name || name === stage.name) return
+  try {
+    await crmService.updateStage(stage.id, stageInput(stage, name))
+    emit('reload')
+  } catch (e) {
+    toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))
+  }
+}
+
+// New stage: the "+" after a column opens a name field there; it is created at that position with a suggested colour.
+const STAGE_COLORS = ['#0ea5e9', '#8b5cf6', '#f59e0b', '#10b981', '#ec4899', '#64748b']
+const addingAt = ref<number | null>(null)
+const newName = ref('')
+function startAdd(position: number) {
+  addingAt.value = position
+  newName.value = ''
+}
+async function saveAdd() {
+  const position = addingAt.value
+  addingAt.value = null
+  const name = newName.value.trim()
+  if (position === null || !name) return
+  try {
+    await crmService.createStage(props.pipeline.id, {
+      name, color: STAGE_COLORS[stages.value.length % STAGE_COLORS.length], requires_direcionamento: false, sla_days: null, position,
+    })
+    emit('reload')
+  } catch (e) {
+    toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))
+  }
+}
+
+// Reorder: drag a column by its header. On error the columns go back to the saved order (stage.position).
+async function onColumnsChange(evt: { moved?: unknown }) {
+  if (!evt.moved) return
+  try {
+    await crmService.reorderStages(props.pipeline.id, columns.value.map(c => c.stage.id))
+    emit('reload')
+  } catch (e) {
+    columns.value.sort((a, b) => a.stage.position - b.stage.position)
+    toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))
+  }
+}
+
+const deleteTarget = ref<CRMStage | null>(null)
+const deleteOpen = ref(false)
+function askDelete(stage: CRMStage) {
+  deleteTarget.value = stage
+  deleteOpen.value = true
+}
+
 // --- Card popup -------------------------------------------------------------------------------------------------
 // A saved popup replaces the card in place; a deal that left the open stages (converted, lost) leaves the board.
 function replaceCard(updated: SalesOpportunity) {
@@ -228,71 +302,138 @@ defineExpose({ refresh: loadAll })
         <Button variant="outline" size="sm" class="mt-2" @click="loadAll">{{ $t('common.retryLoad') }}</Button>
       </div>
 
-      <template v-else>
-        <section
-          v-for="col in columns"
-          :key="col.stage.id"
-          :data-stage-id="col.stage.id"
-          class="flex min-h-0 w-[272px] shrink-0 flex-col gap-2"
-          :aria-label="col.stage.name"
-        >
-          <!-- Name and value on the left, the counter centred on the arrow's height (pr clears the tip). -->
-          <header
-            data-testid="stage-header"
-            class="crm-stage-arrow flex shrink-0 items-center gap-2 py-2 pl-3 pr-6"
-            :style="{ backgroundColor: `color-mix(in srgb, ${col.stage.color} 28%, hsl(var(--card)))` }"
-          >
-            <div class="min-w-0 flex-1">
-              <h3 class="truncate text-[13px] font-semibold text-foreground" :title="col.stage.name">{{ col.stage.name }}</h3>
-              <p data-testid="stage-value" class="mt-0.5 text-xs tabular-nums text-muted-foreground">{{ formatCurrency(totalsOf(col.stage.id).value) }}</p>
-            </div>
-            <span data-testid="stage-count" class="min-w-[24px] shrink-0 rounded-full bg-card/80 px-2 py-0.5 text-center text-xs font-semibold tabular-nums text-foreground">
-              {{ totalsOf(col.stage.id).count }}
-            </span>
-          </header>
-
-          <div class="flex min-h-24 flex-1 flex-col overflow-y-auto rounded-xl bg-muted/50">
-            <!-- The drop zone fills the column body, so a drop anywhere in the column counts. -->
-            <draggable
-              v-model="col.items"
-              :group="{ name: 'crm-deals' }"
-              :move="canMove"
-              :disabled="!canMoveDeals"
-              item-key="id"
-              data-testid="stage-dropzone"
-              class="flex flex-1 flex-col gap-2 p-2"
-              @start="onDragStart(col, $event)"
-              @end="onDragEnd"
-              @change="onColumnChange(col, $event)"
+      <draggable
+        v-else
+        v-model="columns"
+        :group="{ name: 'crm-stages' }"
+        handle=".crm-stage-handle"
+        :disabled="!canEditStages"
+        :item-key="(c: Column) => c.stage.id"
+        data-testid="stage-columns"
+        class="flex h-full gap-2"
+        @change="onColumnsChange"
+      >
+        <template #item="{ element: col, index: colIndex }">
+          <div class="flex h-full shrink-0 gap-2">
+            <section
+              :data-stage-id="col.stage.id"
+              class="flex min-h-0 w-[272px] shrink-0 flex-col gap-2"
+              :aria-label="col.stage.name"
             >
-              <template #item="{ element, index }">
-                <SalesOpportunityCard
-                  :style="{ order: cardOrder(index) }"
-                  :opportunity="element"
-                  :disabled="pending.has(element.id)"
-                  @open="openCard"
+              <!-- Name and value on the left, the counter centred on the arrow's height (pr clears the tip). -->
+              <header
+                data-testid="stage-header"
+                class="crm-stage-arrow flex shrink-0 items-center gap-2 py-2 pl-3 pr-6"
+                :class="{ 'crm-stage-handle cursor-grab active:cursor-grabbing': canEditStages }"
+                :style="{ backgroundColor: `color-mix(in srgb, ${col.stage.color} 28%, hsl(var(--card)))` }"
+              >
+                <div class="min-w-0 flex-1">
+                  <input
+                    v-if="renaming === col.stage.id"
+                    v-model="renameValue"
+                    data-testid="stage-rename"
+                    maxlength="100"
+                    class="w-full rounded bg-card px-1 text-[13px] font-semibold text-foreground outline-none ring-1 ring-ring"
+                    :aria-label="$t('crmDeals.stageName')"
+                    @keydown.enter.prevent="saveRename(col.stage)"
+                    @keydown.esc.prevent="renaming = null"
+                    @blur="saveRename(col.stage)"
+                    @vue:mounted="({ el }: { el: HTMLInputElement }) => el.focus()"
+                  />
+                  <h3
+                    v-else
+                    class="truncate text-[13px] font-semibold text-foreground"
+                    :class="{ 'cursor-text': canEditStages }"
+                    :title="col.stage.name"
+                    @click="startRename(col.stage)"
+                  >{{ col.stage.name }}</h3>
+                  <p data-testid="stage-value" class="mt-0.5 text-xs tabular-nums text-muted-foreground">{{ formatCurrency(totalsOf(col.stage.id).value) }}</p>
+                </div>
+                <CrmStagePopover
+                  v-if="canEditStages"
+                  :stage="col.stage"
+                  :can-delete="canDeleteStages"
+                  @saved="emit('reload')"
+                  @delete="askDelete"
                 />
-              </template>
-              <template #footer>
-                <div v-if="loading" class="order-last my-auto flex justify-center p-3"><Spinner class="h-4 w-4" /></div>
-                <p v-else-if="col.items.length === 0" class="order-last my-auto p-3 text-center text-xs text-muted-foreground">{{ $t('crmDeals.columnEmpty') }}</p>
-                <Button
-                  v-if="col.hasMore"
-                  data-testid="load-more"
-                  variant="ghost"
-                  size="sm"
-                  class="order-last w-full shrink-0 text-xs"
-                  :disabled="col.loadingMore"
-                  @click="loadMore(col)"
+                <span data-testid="stage-count" class="min-w-[24px] shrink-0 rounded-full bg-card/80 px-2 py-0.5 text-center text-xs font-semibold tabular-nums text-foreground">
+                  {{ totalsOf(col.stage.id).count }}
+                </span>
+              </header>
+
+              <div class="flex min-h-24 flex-1 flex-col overflow-y-auto rounded-xl bg-muted/50">
+                <!-- The drop zone fills the column body, so a drop anywhere in the column counts. -->
+                <draggable
+                  v-model="col.items"
+                  :group="{ name: 'crm-deals' }"
+                  :move="canMove"
+                  :disabled="!canMoveDeals"
+                  item-key="id"
+                  data-testid="stage-dropzone"
+                  class="flex flex-1 flex-col gap-2 p-2"
+                  @start="onDragStart(col, $event)"
+                  @end="onDragEnd"
+                  @change="onColumnChange(col, $event)"
                 >
-                  <Spinner v-if="col.loadingMore" class="mr-1.5 h-3 w-3" />
-                  {{ $t('sales.loadMore') }} ({{ col.total - col.items.length }})
-                </Button>
-              </template>
-            </draggable>
+                  <template #item="{ element, index }">
+                    <SalesOpportunityCard
+                      :style="{ order: cardOrder(index) }"
+                      :opportunity="element"
+                      :disabled="pending.has(element.id)"
+                      @open="openCard"
+                    />
+                  </template>
+                  <template #footer>
+                    <div v-if="loading" class="order-last my-auto flex justify-center p-3"><Spinner class="h-4 w-4" /></div>
+                    <p v-else-if="col.items.length === 0" class="order-last my-auto p-3 text-center text-xs text-muted-foreground">{{ $t('crmDeals.columnEmpty') }}</p>
+                    <Button
+                      v-if="col.hasMore"
+                      data-testid="load-more"
+                      variant="ghost"
+                      size="sm"
+                      class="order-last w-full shrink-0 text-xs"
+                      :disabled="col.loadingMore"
+                      @click="loadMore(col)"
+                    >
+                      <Spinner v-if="col.loadingMore" class="mr-1.5 h-3 w-3" />
+                      {{ $t('sales.loadMore') }} ({{ col.total - col.items.length }})
+                    </Button>
+                  </template>
+                </draggable>
+              </div>
+            </section>
+
+            <!-- New stage after this column: the field when open, else a "+" on the gap. -->
+            <template v-if="canEditStages">
+              <div v-if="addingAt === colIndex + 1" class="w-[272px] shrink-0">
+                <input
+                  v-model="newName"
+                  data-testid="stage-new-name"
+                  maxlength="100"
+                  class="w-full rounded-xl border border-ring bg-card px-3 py-2.5 text-[13px] font-semibold text-foreground outline-none"
+                  :placeholder="$t('crmDeals.stageNewPlaceholder')"
+                  :aria-label="$t('crmDeals.stageName')"
+                  @keydown.enter.prevent="saveAdd"
+                  @keydown.esc.prevent="addingAt = null"
+                  @blur="saveAdd"
+                  @vue:mounted="({ el }: { el: HTMLInputElement }) => el.focus()"
+                />
+              </div>
+              <button
+                v-else
+                type="button"
+                data-testid="stage-add"
+                class="mt-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                :aria-label="$t('crmDeals.stageAdd')"
+                :title="$t('crmDeals.stageAdd')"
+                @click="startAdd(colIndex + 1)"
+              >
+                <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </template>
           </div>
-        </section>
-      </template>
+        </template>
+      </draggable>
     </div>
 
     <!-- Ganho / Perdido: only while a card is dragged, big and coloured so the destination is unmistakable. -->
@@ -328,6 +469,14 @@ defineExpose({ refresh: loadAll })
         </template>
       </draggable>
     </div>
+
+    <DeleteCrmStageDialog
+      v-model:open="deleteOpen"
+      :stage="deleteTarget"
+      :stages="stages"
+      :open-deals="deleteTarget ? totalsOf(deleteTarget.id).count : 0"
+      @deleted="emit('reload')"
+    />
 
     <SalesOpportunityDialog
       v-if="selected"
