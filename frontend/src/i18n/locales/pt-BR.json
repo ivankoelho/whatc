@@ -1,4 +1,8 @@
 {
+  "notifications": {
+    "title": "Notificações",
+    "empty": "Nenhuma notificação"
+  },
   "dateRange": {
     "selectRange": "Período",
     "today": "Hoje",
@@ -4836,6 +4840,11 @@
     "nextTaskNote": "O que fazer",
     "nextTaskNotePlaceholder": "Ex.: ligar com o orçamento",
     "taskOverdue": "Tarefa atrasada",
+    "taskAlert": {
+      "title": "Tarefa atrasada",
+      "noNote": "Sem descrição",
+      "open": "Abrir"
+    },
     "quickTaskOverdue": "Tarefa atrasada",
     "seller": "Responsável",
     "openedAt": "Aberta em",

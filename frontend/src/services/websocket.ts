@@ -76,6 +76,7 @@ const WS_TYPE_CAMPAIGN_STATS_UPDATE = 'campaign_stats_update'
 // Permission types
 const WS_TYPE_PERMISSIONS_UPDATED = 'permissions_updated'
 const WS_TYPE_OCCURRENCE_ALERT = 'occurrence_alert'
+const WS_TYPE_SALES_TASK_ALERT = 'sales_task_alert'
 
 // Call types
 const WS_TYPE_CALL_INCOMING = 'call_incoming'
@@ -329,6 +330,9 @@ class WebSocketService {
           break
         case WS_TYPE_OCCURRENCE_ALERT:
           window.dispatchEvent(new CustomEvent('occurrence-alert'))
+          break
+        case WS_TYPE_SALES_TASK_ALERT:
+          this.handleSalesTaskAlert(message.payload)
           break
         case WS_TYPE_PERMISSIONS_UPDATED:
           this.handlePermissionsUpdated()
@@ -645,6 +649,24 @@ class WebSocketService {
         }
       }
     })
+  }
+
+  // An overdue next task: sound, one toast per alert (the first few), and the bell refetches.
+  private handleSalesTaskAlert(payload: any) {
+    const alerts: { sales_opportunity_id: string; contact_name: string; task_note: string }[] = payload?.alerts ?? []
+    if (alerts.length) playNotificationSound()
+    const t = i18n.global.t
+    for (const a of alerts.slice(0, 3)) {
+      toast.warning(t('sales.taskAlert.title'), {
+        description: `${a.task_note || t('sales.taskAlert.noNote')} · ${a.contact_name}`,
+        duration: 10000,
+        action: {
+          label: t('sales.taskAlert.open'),
+          onClick: () => { router.push({ path: '/sales/operation', query: { tab: 'board', opportunity: a.sales_opportunity_id } }) },
+        },
+      })
+    }
+    window.dispatchEvent(new CustomEvent('sales-task-alert'))
   }
 
   private handleCampaignStatsUpdate(payload: any) {

@@ -160,6 +160,7 @@ func GetMigrationModels() []MigrationModel {
 		{"CRMStage", &models.CRMStage{}},
 		{"SalesOpportunity", &models.SalesOpportunity{}},
 		{"SalesOpportunityEvent", &models.SalesOpportunityEvent{}},
+		{"SalesTaskAlert", &models.SalesTaskAlert{}},
 		{"SalesOpportunityCounter", &models.SalesOpportunityCounter{}},
 		{"OccurrenceProcessMessage", &models.OccurrenceProcessMessage{}},
 		{"OccurrenceDocument", &models.OccurrenceDocument{}},

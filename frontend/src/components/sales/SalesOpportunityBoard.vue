@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import draggable from 'vuedraggable'
 import { useI18n } from 'vue-i18n'
@@ -240,6 +241,20 @@ function onDialogDirecionamento(updated: SalesOpportunity) {
 }
 
 onMounted(loadAll)
+
+// ?opportunity=<id> (the bell's overdue-task alerts) opens that card's popup, then leaves the URL clean.
+const route = useRoute()
+const router = useRouter()
+watch(() => route.query.opportunity, async (id) => {
+  if (typeof id !== 'string' || !id) return
+  const { opportunity: _, ...rest } = route.query
+  router.replace({ query: rest })
+  try {
+    openCard((await salesOpportunitiesService.get(id)).data.data)
+  } catch (e) {
+    toast.error(getErrorMessage(e, t('common.error')))
+  }
+}, { immediate: true })
 watch(() => [props.filters?.assigned_user_id, props.filters?.unit_id, props.filters?.ai, props.filters?.from_ad,
   props.filters?.has_meeting, props.filters?.unassigned, props.filters?.task_overdue], loadAll)
 

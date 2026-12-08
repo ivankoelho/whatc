@@ -30,6 +30,9 @@ func (a *App) SenderNameForBroadcastForTest(msg *models.Message) string {
 	return a.senderNameForBroadcast(msg)
 }
 
+// TaskAlertTickForTest runs the SLA tick's overdue-task pass (silent on the processor's first success).
+func (p *SLAProcessor) TaskAlertTickForTest(now time.Time) (created, pushed int) { return p.raiseTaskAlerts(now) }
+
 // SenderNameForTest exposes senderName to the external handlers_test package.
 func SenderNameForTest(m *models.Message) string {
 	return senderName(m)

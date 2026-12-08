@@ -126,6 +126,7 @@ func runMigrations(db *gorm.DB) error {
 		&models.UserAvailabilityLog{},
 		&models.UserSessionEvent{},
 		&models.OccurrenceAlert{},
+		&models.SalesTaskAlert{},
 		&models.AgentPresenceLog{},
 		&models.AgentTransferAssignment{},
 		// WhatsApp models
