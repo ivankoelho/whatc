@@ -30,6 +30,7 @@ DROP TRIGGER IF EXISTS trg_crm_sync_event_stage ON sales_opportunity_events;
 DROP FUNCTION IF EXISTS crm_sync_opportunity_stage();
 DROP FUNCTION IF EXISTS crm_sync_event_stage();
 DROP FUNCTION IF EXISTS crm_legacy_stage_id(uuid, text);
+ALTER TABLE sales_opportunities DROP CONSTRAINT IF EXISTS fk_sales_opp_crm_stage_org;
 ALTER TABLE sales_opportunities DROP CONSTRAINT IF EXISTS fk_sales_opp_crm_stage;
 ALTER TABLE sales_opportunities DROP COLUMN IF EXISTS stage_id;
 ALTER TABLE sales_opportunity_events
@@ -47,9 +48,15 @@ semeia o pipeline, então todo teste de handler roda com os triggers ativos;
 `internal/handlers/crm_stage_sync_test.go` e o teste do gatilho do chatbot verificam `stage_id` pelos
 handlers reais.
 
+Revisão 2 da etapa 1 (2026-12-08, aprovada): R1 FK composta `fk_sales_opp_crm_stage_org`
+(organization_id, stage_id) -> crm_stages (organization_id, id), com verificação prévia que aborta a
+migração se algum dado já cruzar organizações; R3 pipeline semeado "Vendas"; R4 nome de etapa único
+por pipeline sem diferenciar maiúsculas (`lower(name)`); R2 ações read/write/delete no spec; grupo de
+permissões das ocorrências rotulado "Protocolos" (só o rótulo; chave `crm` e permissões intactas).
+
 ## Etapa 2 — Permissões
-- `crm.stages` (read/manage) e `crm.pipelines` (manage) no `permission_catalog.go`, grupo "sales".
-- Backfill: perfis com acesso a gestão de vendas ganham `crm.stages` manage; os demais, read.
+- `crm.stages` (read/write/delete) e `crm.pipelines` (write, reservado) no `permission_catalog.go`, grupo "sales".
+- Backfill: perfis com acesso a gestão de vendas ganham `crm.stages` read/write/delete; os demais, read.
 - Perfis semeados Gerente comercial / Vendedor / Consulta conforme §4.0.
 - Testes: matriz dos 4 perfis × (ler etapas, gerir etapas, mover negócio).
 
@@ -89,7 +96,7 @@ handlers reais.
 - `CrmPipelineBoard.vue` + `views/crm/DealsView.vue`, rota `/crm/deals`, menu CRM › Negócios.
 - Barra com seletor de pipeline (via URL), faixa de indicadores, colunas em seta, "+ Negócio rápido",
   "+" entre colunas, edição inline, popover de etapa, reordenar, arrastar cartões, zonas Ganho/Perdido
-  que abrem os diálogos atuais. Controles de etapa ocultos sem `crm.stages` manage.
+  que abrem os diálogos atuais. Controles de etapa ocultos sem `crm.stages` write (excluir: delete).
 - **Aviso de configuração (revisão da etapa 1):** quando o interruptor de SLA (ou de direcionamento)
   da organização estiver desligado, o popover da etapa mostra o campo com o aviso "SLA desativado nas
   configurações da organização", em vez de sugerir que a regra está ativa.

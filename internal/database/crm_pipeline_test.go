@@ -78,6 +78,10 @@ func TestEnsureCRMPipelines_BackfillsExistingDataAndIsIdempotent(t *testing.T) {
 		var n int64
 		db.Model(&models.CRMPipeline{}).Where("organization_id = ?", o).Count(&n)
 		assert.EqualValues(t, 1, n, "exactly one pipeline per org after 3 boots")
+		var p models.CRMPipeline
+		require.NoError(t, db.Where("organization_id = ?", o).First(&p).Error)
+		assert.Equal(t, "Vendas", p.Name, "existing orgs get the Vendas pipeline")
+		assert.True(t, p.IsDefault)
 		stages := crmStages(t, db, o)
 		require.Len(t, stages, 3, "org without opportunities also gets the 3 stages, once")
 		assert.Equal(t, []string{"Potencial", "Abrir orçamento", "Direcionada"}, []string{stages[0].Name, stages[1].Name, stages[2].Name})
@@ -165,4 +169,83 @@ func TestEnsureCRMPipelines_AbortsWhenAnOpportunityCannotBePlaced(t *testing.T) 
 	var n int64
 	db.Model(&models.CRMPipeline{}).Where("organization_id = ?", org.ID).Count(&n)
 	assert.EqualValues(t, 0, n, "nothing committed")
+}
+
+// A new organization starts with the "Vendas" pipeline (CRM decision, 2026-12-08).
+func TestSeedCRMPipelineForOrg_NewOrgGetsVendas(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	cleanAll(t, db)
+	org := testutil.CreateTestOrganization(t, db) // same seed the CreateOrganization handler runs
+	var p models.CRMPipeline
+	require.NoError(t, db.Where("organization_id = ?", org.ID).First(&p).Error)
+	assert.Equal(t, "Vendas", p.Name)
+	assert.True(t, p.IsDefault)
+	assert.Len(t, crmStages(t, db, org.ID), 3)
+}
+
+// R4: names are unique per pipeline ignoring case, and kept as typed.
+func TestCRMStageNames_UniqueIgnoringCase(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	cleanAll(t, db)
+	org := testutil.CreateTestOrganization(t, db)
+	other := testutil.CreateTestOrganization(t, db)
+	stages := crmStages(t, db, org.ID)
+	newStage := func(orgID, pipelineID uuid.UUID, name string) error {
+		return db.Create(&models.CRMStage{OrganizationID: orgID, PipelineID: pipelineID, Name: name, Color: "#000000", Position: 9}).Error
+	}
+
+	require.NoError(t, newStage(org.ID, stages[0].PipelineID, "Novo Lead"))
+	assert.Error(t, newStage(org.ID, stages[0].PipelineID, "novo lead"), "same name, other case, same pipeline")
+	assert.Error(t, newStage(org.ID, stages[0].PipelineID, "POTENCIAL"), "clashes with a seeded stage too")
+	otherStages := crmStages(t, db, other.ID)
+	assert.NoError(t, newStage(other.ID, otherStages[0].PipelineID, "novo lead"), "another pipeline may reuse it")
+
+	var got models.CRMStage
+	require.NoError(t, db.Where("organization_id = ? AND lower(name) = 'novo lead'", org.ID).First(&got).Error)
+	assert.Equal(t, "Novo Lead", got.Name, "stored and shown as typed")
+
+	// a soft-deleted stage frees its name
+	require.NoError(t, db.Delete(&got).Error)
+	assert.NoError(t, newStage(org.ID, stages[0].PipelineID, "NOVO LEAD"))
+}
+
+// R1: the database refuses an opportunity in a stage of another organization, whoever writes it.
+func TestSalesOpportunityStage_CannotCrossOrganizations(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	cleanAll(t, db)
+	org := testutil.CreateTestOrganization(t, db)
+	other := testutil.CreateTestOrganization(t, db)
+	foreign := crmStages(t, db, other.ID)[0]
+	opp := crmOpp(t, db, org.ID, models.SalesOpportunityStagePotencial, models.SalesOpportunityStatusAberta)
+
+	err := db.Model(&models.SalesOpportunity{}).Where("id = ?", opp.ID).Update("stage_id", foreign.ID).Error
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "fk_sales_opp_crm_stage_org")
+
+	own := crmStages(t, db, org.ID)[1]
+	assert.NoError(t, db.Model(&models.SalesOpportunity{}).Where("id = ?", opp.ID).Update("stage_id", own.ID).Error)
+}
+
+// R1: data that already crosses organizations (possible only before the composite FK existed)
+// stops the migration instead of being silently accepted; once fixed, the migration goes through.
+func TestCRMCompositeFK_MigrationRefusesCrossOrgData(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	cleanAll(t, db)
+	org := testutil.CreateTestOrganization(t, db)
+	other := testutil.CreateTestOrganization(t, db)
+	opp := crmOpp(t, db, org.ID, models.SalesOpportunityStagePotencial, models.SalesOpportunityStatusAberta)
+	own := crmStages(t, db, org.ID)[0]
+
+	require.NoError(t, db.Exec(`ALTER TABLE sales_opportunities DROP CONSTRAINT fk_sales_opp_crm_stage_org`).Error)
+	require.NoError(t, db.Exec(`UPDATE sales_opportunities SET stage_id = ? WHERE id = ?`, crmStages(t, db, other.ID)[0].ID, opp.ID).Error)
+
+	err := database.CreateIndexes(db)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "stage of another organization")
+
+	require.NoError(t, db.Exec(`UPDATE sales_opportunities SET stage_id = ? WHERE id = ?`, own.ID, opp.ID).Error)
+	require.NoError(t, database.CreateIndexes(db))
+	var n int64
+	require.NoError(t, db.Raw(`SELECT count(*) FROM pg_constraint WHERE conname = 'fk_sales_opp_crm_stage_org'`).Scan(&n).Error)
+	assert.EqualValues(t, 1, n, "composite FK back in place")
 }

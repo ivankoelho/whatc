@@ -25,7 +25,7 @@ Vendas. Nenhuma rota ou campo de resposta existente é removido nesta entrega; o
 ## 2. Escopo
 
 **Nesta entrega**
-- Tabelas `crm_pipelines` e `crm_stages`; um pipeline "Padrão" por organização.
+- Tabelas `crm_pipelines` e `crm_stages`; um pipeline "Vendas" por organização.
 - `sales_opportunities.stage_id` substitui o enum `stage` como fonte da verdade.
 - Tela **Negócios** (kanban estilo Bitrix) com edição de etapas direto no quadro.
 - Comportamentos ligados hoje a "Direcionada" viram propriedades da etapa (§4.3).
@@ -52,10 +52,11 @@ crm_stages
   sla_days int null,                                       -- §4.3; null = sem SLA
   legacy_key varchar(32) null,                             -- 'potencial' | 'abrir_orcamento' | 'direcionada'
   created_at, updated_at, deleted_at
-  unique (pipeline_id, name) where deleted_at is null
+  unique (pipeline_id, lower(name)) where deleted_at is null   -- sem diferenciar maiúsculas; nome exibido como digitado
+  unique (organization_id, id)                                -- alvo da FK composta abaixo
 
 sales_opportunities
-  + stage_id uuid null fk crm_stages   -- not null após o backfill
+  + stage_id uuid null; FK composta (organization_id, stage_id) -> crm_stages (organization_id, id)   -- not null após o backfill
   stage (enum) permanece durante a transição, preenchido a partir de legacy_key; removido numa entrega posterior
 ```
 
@@ -65,7 +66,7 @@ de conversão e perda que já existem (motivo obrigatório, NF/pedido). Assim a 
 status (spec de vendas §5.1) não muda.
 
 ### 3.1 Migração (idempotente)
-1. Para cada organização sem pipeline padrão: cria "Padrão" com as 3 etapas atuais, mesmas cores do
+1. Para cada organização sem pipeline padrão: cria "Vendas" com as 3 etapas atuais, mesmas cores do
    `SalesOpportunityBoard` (Potencial, Abrir orçamento `#f59e0b`, Direcionada `#6366f1`), com
    `legacy_key` preenchido. "Direcionada" recebe `requires_direcionamento = <flag atual da org>` e
    `sla_days = 7` se o SLA de oportunidade estiver ligado.
@@ -81,14 +82,16 @@ Gerir etapas e mexer em negócios são permissões **independentes**:
 | Recurso | Ações | Cobre |
 |---|---|---|
 | `sales_opportunities` (existente) | read / create / update / delete | ver, criar, editar e **mover** negócios |
-| `crm.stages` (novo) | read / manage | criar, renomear, recolorir, reordenar, configurar e excluir etapas |
-| `crm.pipelines` (novo, reservado) | manage | criar/renomear pipelines — só no catálogo; sem endpoint nesta entrega |
+| `crm.stages` (novo) | read / write / delete | criar, renomear, recolorir, reordenar, configurar e excluir etapas |
+| `crm.pipelines` (novo, reservado) | write | criar/renomear pipelines — só no catálogo; sem endpoint nesta entrega |
 
 Perfis semeados (editáveis pelo admin depois):
 - **Administrador**: tudo, incluindo `crm.pipelines`.
-- **Gerente comercial**: `crm.stages` manage + `sales_opportunities` completo.
+- **Gerente comercial**: `crm.stages` read/write/delete + `sales_opportunities` completo.
 - **Vendedor**: `sales_opportunities` read/create/update (escopo de dados igual ao de hoje); sem `crm.stages`.
 - **Consulta**: `sales_opportunities` read + `crm.stages` read.
+
+Ações: as mesmas de `occurrences.stages` (read/write/delete), por consistência; o catálogo também tem `manage`, usado só pelo chat interno. Permissões comerciais ficam separadas das de Protocolos: nenhuma permissão de `occurrences*` é reaproveitada.
 
 `crm.stages`/`crm.pipelines` entram no grupo "sales" do `permission_catalog.go` e no backfill de
 permissões (mesmo padrão do `permissions-backfill`), para que perfis existentes não percam acesso.
@@ -97,7 +100,7 @@ Ler etapas (GET) basta `sales_opportunities` read — quem vê o quadro precisa 
 Dependência: a permissão de CRM de `feature/crm-permissao` (9eedda30) só existe no `development`
 local, não no `origin/development`. Ela precisa entrar antes, ou esta branch é rebaseada sobre ela.
 
-### 4.1 Endpoints novos (escrita de etapas exige `crm.stages` manage)
+### 4.1 Endpoints novos (criar/alterar/reordenar exige `crm.stages` write; excluir exige `crm.stages` delete)
 | Método | Rota | Função |
 |---|---|---|
 | GET | `/api/crm/pipelines` | pipelines + etapas ordenadas |
@@ -146,7 +149,7 @@ excluir uma etapa nunca reescreve eventos passados.
 Menu **CRM › Negócios**, rota `/crm/deals` (Central de Vendas continua em `/sales/operation`, sobre os mesmos dados, até ser
 aposentada). Componente novo `CrmPipelineBoard.vue`, substitui `SalesOpportunityBoard.vue`.
 
-- **Barra superior preparada para vários pipelines (ajuste C)**: `Pipeline: [Padrão ▾]` já é um
+- **Barra superior preparada para vários pipelines (ajuste C)**: `Pipeline: [Vendas ▾]` já é um
   seletor que lista `GET /api/crm/pipelines`; com um só item, abre mostrando-o (sem opção de criar). O
   id do pipeline vai na URL (`/crm/deals?pipeline=<id>`) e o estado do board é indexado por pipeline,
   para que o segundo pipeline não exija reescrever o componente. Ao lado: busca e filtros.

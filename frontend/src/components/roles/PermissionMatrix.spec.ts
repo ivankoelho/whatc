@@ -31,7 +31,7 @@ describe('PermissionMatrix', () => {
   it('shows functional groups with active counts in Portuguese', () => {
     const w = build(['users:read'])
     expect(w.text()).toContain('Administração e Acesso')
-    expect(w.text()).toContain('SAC / CRM')
+    expect(w.text()).toContain('Protocolos')
     expect(w.text()).toContain('1 de 2 permissões ativas')
   })
 

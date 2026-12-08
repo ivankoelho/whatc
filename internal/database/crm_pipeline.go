@@ -17,14 +17,27 @@ import (
 func crmPipelineSchema() []string {
 	return []string{
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_pipeline_org_default ON crm_pipelines (organization_id) WHERE is_default AND deleted_at IS NULL`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_stage_pipeline_name ON crm_stages (pipeline_id, name) WHERE deleted_at IS NULL`,
+		// Stage names are unique per pipeline ignoring case ("Novo" and "novo" cannot coexist);
+		// the name is stored and shown as typed.
+		`DROP INDEX IF EXISTS idx_crm_stage_pipeline_name`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_stage_pipeline_lname ON crm_stages (pipeline_id, lower(name)) WHERE deleted_at IS NULL`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_stage_pipeline_legacy ON crm_stages (pipeline_id, legacy_key) WHERE legacy_key IS NOT NULL AND deleted_at IS NULL`,
 		// crm_stages.pipeline_id -> crm_pipelines is GORM's fk_crm_pipelines_stages (CRMPipeline.Stages).
 		// fk_crm_stages_pipeline duplicated it in the first cut of etapa 1; drop it where it was created.
 		`ALTER TABLE crm_stages DROP CONSTRAINT IF EXISTS fk_crm_stages_pipeline`,
+		// An opportunity can only sit in a stage of its own organization: the database enforces it
+		// with a composite FK, so a handler bug cannot cross organizations. The check before it
+		// refuses to migrate (and stops the boot) if existing data already crosses them.
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_stage_org_id ON crm_stages (organization_id, id)`,
 		`DO $$ BEGIN
-			IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_sales_opp_crm_stage') THEN
-				ALTER TABLE sales_opportunities ADD CONSTRAINT fk_sales_opp_crm_stage FOREIGN KEY (stage_id) REFERENCES crm_stages(id);
+			IF EXISTS (SELECT 1 FROM sales_opportunities o JOIN crm_stages s ON s.id = o.stage_id
+			           WHERE s.organization_id <> o.organization_id) THEN
+				RAISE EXCEPTION 'crm: sales_opportunities.stage_id points to a stage of another organization';
+			END IF;
+			ALTER TABLE sales_opportunities DROP CONSTRAINT IF EXISTS fk_sales_opp_crm_stage;
+			IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_sales_opp_crm_stage_org') THEN
+				ALTER TABLE sales_opportunities ADD CONSTRAINT fk_sales_opp_crm_stage_org
+					FOREIGN KEY (organization_id, stage_id) REFERENCES crm_stages (organization_id, id);
 			END IF;
 		END $$`,
 		`CREATE OR REPLACE FUNCTION crm_legacy_stage_id(org uuid, key text) RETURNS uuid AS $$
@@ -72,7 +85,7 @@ func crmPipelineSchema() []string {
 const seedCRMPipelineSQL = `
 WITH new_pipelines AS (
 	INSERT INTO crm_pipelines (id, organization_id, name, is_default, created_at, updated_at)
-	SELECT gen_random_uuid(), o.id, 'Padrão', true, now(), now()
+	SELECT gen_random_uuid(), o.id, 'Vendas', true, now(), now()
 	FROM organizations o
 	WHERE %s
 	ON CONFLICT (organization_id) WHERE is_default AND deleted_at IS NULL DO NOTHING
