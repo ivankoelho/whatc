@@ -62,7 +62,7 @@ function remove() {
       <button
         type="button"
         data-testid="stage-edit"
-        class="shrink-0 rounded p-1 text-muted-foreground hover:bg-card/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        class="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-card/80 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
         :aria-label="$t('crmDeals.stageEdit', { name: stage.name })"
       >
         <Pencil class="h-3.5 w-3.5" aria-hidden="true" />

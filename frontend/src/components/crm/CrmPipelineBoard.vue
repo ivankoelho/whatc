@@ -362,7 +362,7 @@ defineExpose({ refresh: loadAll })
               <!-- Name and value on the left, the counter centred on the arrow's height (pr clears the tip). -->
               <header
                 data-testid="stage-header"
-                class="crm-stage-arrow flex shrink-0 items-center gap-2 py-2 pl-3 pr-6"
+                class="crm-stage-arrow group flex shrink-0 items-center gap-2 py-2 pl-3 pr-6"
                 :class="{ 'crm-stage-handle cursor-grab active:cursor-grabbing': canEditStages }"
                 :style="{ backgroundColor: `color-mix(in srgb, ${col.stage.color} 28%, hsl(var(--card)))` }"
               >
