@@ -2079,8 +2079,26 @@ export interface SalesSummary {
   valor_prospecto: number
   valor_convertido: number
   valor_perdido: number
-  /** Only with pipeline_id: open deals per stage, same scope and filters as the list. */
-  stages?: { stage_id: string; count: number; value: number }[]
+  /** Only with pipeline_id: open deals per stage, same scope and filters as the list (sla_overdue with the SLA on). */
+  stages?: { stage_id: string; count: number; value: number; sla_overdue?: number }[]
+  /** Only with the sales SLA on: open deals past their stage's SLA, computed live. */
+  sla_overdue?: number
+  /** Only with pipeline_id (C4): realized value of the period's conversions, how many are reconciled, how many not. */
+  valor_realizado?: number
+  conciliados?: number
+  conciliacao_pendente?: number
+  /** Only with interval=day|week|month (and from/to): one point per day/week/month, clipped to the period. */
+  series?: SalesSeriesPoint[]
+}
+
+export interface SalesSeriesPoint {
+  start: string
+  end: string
+  partial: boolean
+  opened: number
+  converted: number
+  converted_value: number
+  lost: number
 }
 
 export const salesOpportunitiesService = {

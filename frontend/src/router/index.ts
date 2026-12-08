@@ -208,6 +208,13 @@ const router = createRouter({
           meta: { permission: 'sales_opportunities' }
         },
         {
+          // CRM › Painel: the managerial indicators of the pipeline (consolidation T4).
+          path: 'crm/painel',
+          name: 'crm-panel',
+          component: () => import('@/views/crm/CrmPanelView.vue'),
+          meta: { permission: 'sales_opportunities' }
+        },
+        {
           // CRM › Negócios: the pipeline board (CRM etapa 5). The Central de Vendas above stays until etapa 6.
           path: 'crm/deals',
           name: 'crm-deals',
