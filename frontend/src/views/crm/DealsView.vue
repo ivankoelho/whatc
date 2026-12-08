@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PageHeader, DateRangePicker, ConfirmDialog } from '@/components/shared'
-import { SquareKanban, Store, UserRound, X, GitBranch } from 'lucide-vue-next'
+import { SquareKanban, Store, UserRound, X, GitBranch, List } from 'lucide-vue-next'
 import { useDateRange } from '@/composables/useDateRange'
 import { useCrmDealFilters, useLatest, QUICK_FILTERS } from '@/composables/useCrmDealFilters'
 import { crmService, salesOpportunitiesService } from '@/services/api'
@@ -15,6 +15,7 @@ import type { CRMPipeline, SalesOpportunity, SalesSummary } from '@/services/api
 import { getErrorMessage } from '@/lib/api-utils'
 import { formatCurrency } from '@/lib/currency'
 import CrmPipelineBoard from '@/components/crm/CrmPipelineBoard.vue'
+import CrmDealsList from '@/components/crm/CrmDealsList.vue'
 import LoseSalesOpportunityDialog from '@/components/sales/LoseSalesOpportunityDialog.vue'
 
 // CRM › Negócios: the pipeline board. The Central de Vendas (/sales/operation) keeps working on the same deals.
@@ -53,6 +54,13 @@ function choosePipeline(id: unknown) {
 const { unitFilter, sellerFilter, quick, toggleQuick, filterParams, hasFilters, clearFilters, scopeInfo } = useCrmDealFilters()
 const latest = useLatest()
 
+// Quadro (open deals by stage) or Lista (every deal, closed ones included), in the URL as ?view=board|list.
+const view = computed(() => (route.query.view === 'list' ? 'list' : 'board'))
+function setView(v: 'board' | 'list') {
+  const { page: _, ...rest } = route.query
+  router.replace({ query: { ...rest, view: v } })
+}
+
 // Indicators of the selected pipeline: open deals and their value are "now"; the conversion is over the period.
 const { selectedRange, customDateRange, isDatePickerOpen, dateRange, formatDateRangeDisplay, applyCustomRange: applyRangeBase } =
   useDateRange({ storageKey: 'crm_deals' })
@@ -87,8 +95,10 @@ const indicators = computed(() => {
 // Won/lost (dropped on Ganho/Perdido, or from the card popup): nothing changes until it is confirmed. Ganho asks
 // first; Perdido opens the loss dialog (reason). Cancelling either leaves the deal where and as it was.
 const boardRef = ref<InstanceType<typeof CrmPipelineBoard> | null>(null)
+const listRef = ref<InstanceType<typeof CrmDealsList> | null>(null)
 function refreshAll() {
   boardRef.value?.refresh()
+  listRef.value?.refresh()
   fetchSummary()
 }
 const convertTarget = ref<SalesOpportunity | null>(null)
@@ -174,6 +184,21 @@ onMounted(async () => {
 
     <!-- Indicators of the pipeline, and the quick filters -->
     <div class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-3">
+      <div class="inline-flex rounded-md border border-border bg-card p-0.5" role="group" :aria-label="$t('crmDeals.viewLabel')">
+        <button
+          v-for="v in (['board', 'list'] as const)"
+          :key="v"
+          type="button"
+          :data-testid="'view-' + v"
+          :aria-pressed="view === v"
+          class="inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          :class="view === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
+          @click="setView(v)"
+        >
+          <component :is="v === 'board' ? SquareKanban : List" class="h-3.5 w-3.5" aria-hidden="true" />
+          {{ $t(v === 'board' ? 'crmDeals.viewBoard' : 'crmDeals.viewList') }}
+        </button>
+      </div>
       <dl class="flex flex-wrap items-baseline gap-x-6 gap-y-1" data-testid="deal-indicators">
         <div v-for="k in indicators" :key="k.key" class="flex items-baseline gap-2">
           <dt class="text-xs text-muted-foreground">{{ k.label }}</dt>
@@ -204,6 +229,16 @@ onMounted(async () => {
         <p class="text-sm text-muted-foreground">{{ $t('crmDeals.loadFailed') }}</p>
         <Button variant="outline" size="sm" class="mt-2" @click="fetchPipelines">{{ $t('common.retryLoad') }}</Button>
       </div>
+      <CrmDealsList
+        v-else-if="pipeline && view === 'list'"
+        ref="listRef"
+        :key="'list-' + pipeline.id"
+        :pipeline="pipeline"
+        :filters="filterParams"
+        @convert="handleConvert"
+        @lose="handleLose"
+        @changed="fetchSummary"
+      />
       <CrmPipelineBoard
         v-else-if="pipeline"
         ref="boardRef"

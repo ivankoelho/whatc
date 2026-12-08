@@ -35,6 +35,7 @@ function mountIt() {
           template: `<div v-if="open" data-testid="won-dialog"><button data-testid="won-ok" @click="$emit('confirm')" /><button data-testid="won-cancel" @click="$emit('update:open', false)" /></div>`,
         },
         CrmPipelineBoard: { props: ['pipeline', 'stageTotals'], emits: ['convert', 'lose'], methods: { refresh() {} }, template: '<div data-testid="board">{{ pipeline.id }}</div>' },
+        CrmDealsList: { props: ['pipeline', 'filters'], emits: ['changed'], template: '<div data-testid="list">{{ pipeline.id }}|{{ JSON.stringify(filters) }}</div>' },
       },
     },
   })
@@ -141,6 +142,38 @@ describe('DealsView', () => {
     route.query.view = 'list'
     await flushPromises()
     expect(sales.summary).not.toHaveBeenCalled()
+  })
+
+  it('shows the board by default and the list with ?view=list, with the same filters', async () => {
+    route.query = reactive({ pipeline: 'p1', unit_id: 'u1' })
+    const w = mountIt()
+    await flushPromises()
+    expect(w.find('[data-testid="board"]').exists()).toBe(true)
+    expect(w.find('[data-testid="list"]').exists()).toBe(false)
+    route.query.view = 'list'
+    await flushPromises()
+    expect(w.find('[data-testid="board"]').exists()).toBe(false)
+    expect(w.find('[data-testid="list"]').text()).toBe('p1|{"unit_id":"u1"}')
+  })
+
+  it('the Quadro/Lista switch writes ?view= and drops the list page', async () => {
+    route.query = reactive({ pipeline: 'p1', view: 'list', page: '4', list_filter: 'perdida' })
+    const w = mountIt()
+    await flushPromises()
+    await w.find('[data-testid="view-board"]').trigger('click')
+    expect(replace).toHaveBeenLastCalledWith({ query: { pipeline: 'p1', view: 'board', list_filter: 'perdida' } })
+    await w.find('[data-testid="view-list"]').trigger('click')
+    expect(replace).toHaveBeenLastCalledWith({ query: { pipeline: 'p1', view: 'list', list_filter: 'perdida' } })
+  })
+
+  it('a change in the list refreshes the indicators', async () => {
+    route.query = reactive({ pipeline: 'p1', view: 'list' })
+    const w = mountIt()
+    await flushPromises()
+    sales.summary.mockClear()
+    ;(w.findComponent('[data-testid="list"]') as VueWrapper).vm.$emit('changed')
+    await flushPromises()
+    expect(sales.summary).toHaveBeenCalled()
   })
 
   it('Perdido opens the loss dialog and changes nothing by itself', async () => {

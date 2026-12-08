@@ -452,7 +452,7 @@ func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
 	}
 
 	var opportunities []models.SalesOpportunity
-	if err := query.Order("opened_at DESC").Offset(pg.Offset).Limit(pg.Limit).Find(&opportunities).Error; err != nil {
+	if err := query.Order("sales_opportunities.opened_at DESC, sales_opportunities.id DESC").Offset(pg.Offset).Limit(pg.Limit).Find(&opportunities).Error; err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list sales opportunities", nil, "")
 	}
 

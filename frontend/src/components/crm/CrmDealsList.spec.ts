@@ -1,0 +1,185 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent, reactive } from 'vue'
+import { createI18n } from 'vue-i18n'
+import pt from '@/i18n/locales/pt-BR.json'
+
+const sales = vi.hoisted(() => ({ list: vi.fn(), delete: vi.fn() }))
+vi.mock('@/services/api', () => ({ salesOpportunitiesService: sales }))
+// A reactive route, like vue-router's: replace() swaps the whole query object.
+const state = vi.hoisted(() => ({ route: { query: {} as Record<string, string> } }))
+const replace = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', () => ({ useRoute: () => state.route, useRouter: () => ({ replace }) }))
+const auth = vi.hoisted(() => ({ user: { is_super_admin: false } as { is_super_admin?: boolean } }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
+vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+
+import CrmDealsList from './CrmDealsList.vue'
+
+const i18n = createI18n({ legacy: false, locale: 'pt-BR', messages: { 'pt-BR': pt } })
+const ok = (data: unknown) => Promise.resolve({ data: { data } })
+const stage = (id: string, position: number, name: string, extra = {}) =>
+  ({ id, pipeline_id: 'p1', name, color: '#0ea5e9', position, requires_direcionamento: false, ...extra })
+const pipeline = { id: 'p1', name: 'Vendas', is_default: true, stages: [stage('s2', 1, 'Orçamento', { requires_direcionamento: true }), stage('s1', 0, 'Potencial')] }
+const deal = (id: string, extra = {}) => ({
+  id, opportunity_number: `OPP-${id}`, contact_id: 'c-' + id, contact: { id: 'c-' + id, profile_name: 'Cliente ' + id },
+  stage_id: 's1', status: 'aberta', estimated_value: 100, opened_at: '2026-12-08T10:00:00Z',
+  assigned_user: { id: 'u1', full_name: 'Vend One' }, ...extra,
+})
+
+// Stand-ins: the table renders each column's cell slot; the selector is a plain component we can drive.
+const DataTable = defineComponent({
+  name: 'DataTable',
+  props: ['items', 'columns', 'totalItems', 'currentPage', 'pageSize', 'serverPagination', 'isLoading'],
+  emits: ['page-change', 'update:currentPage'],
+  template: `<div data-testid="table" :data-total="totalItems" :data-page="currentPage" :data-page-size="pageSize">
+    <div v-for="item in items" :key="item.id" data-testid="row">
+      <span v-for="c in columns" :key="c.key" :data-col="c.key"><slot :name="'cell-' + c.key" :item="item" :index="0">{{ item[c.key] }}</slot></span>
+    </div></div>`,
+})
+const Select = defineComponent({
+  name: 'Select',
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  template: '<div data-testid="list-filter" :data-value="modelValue"><slot /></div>',
+})
+
+function mountIt(props: Record<string, unknown> = {}) {
+  return mount(CrmDealsList, {
+    props: { pipeline, filters: { unit_id: 'u1' }, ...props },
+    global: {
+      plugins: [i18n],
+      stubs: {
+        DataTable,
+        Select,
+        SelectTrigger: { template: '<div><slot /></div>' },
+        SelectValue: true,
+        SelectContent: { template: '<div><slot /></div>' },
+        SelectItem: { props: ['value'], template: '<div data-testid="filter-option" :data-value="value"><slot /></div>' },
+        SalesOpportunityDialog: { props: ['opportunity', 'open', 'requiresDirecionamento'], template: '<div v-if="open" data-testid="dialog">{{ opportunity.id }}|{{ String(requiresDirecionamento) }}</div>' },
+        DeleteConfirmDialog: { props: ['open'], emits: ['confirm', 'update:open'], template: '<div v-if="open" data-testid="bulk-confirm"><button data-testid="bulk-ok" @click="$emit(\'confirm\')" /></div>' },
+        Checkbox: { props: ['checked'], emits: ['update:checked'], template: '<input type="checkbox" :checked="checked" @change="$emit(\'update:checked\', !checked)" />' },
+      },
+    },
+  })
+}
+
+const lastParams = () => sales.list.mock.calls.at(-1)![0] as Record<string, string>
+
+describe('CrmDealsList', () => {
+  beforeEach(() => {
+    sales.list.mockReset()
+    sales.delete.mockReset()
+    replace.mockReset()
+    state.route = reactive({ query: { view: 'list' } as Record<string, string> })
+    replace.mockImplementation(({ query }: { query: Record<string, string> }) => { state.route.query = { ...query } })
+    auth.user = { is_super_admin: false }
+    sales.list.mockReturnValue(ok({ opportunities: [deal('d1'), deal('d2', { status: 'perdida' })], total: 120, has_more: true }))
+  })
+
+  it('asks the server for page 1 with 50 per page and the screen filters, and shows the API total', async () => {
+    const w = mountIt()
+    await flushPromises()
+    expect(lastParams()).toEqual({ unit_id: 'u1', page: '1', limit: '50' })
+    const table = w.find('[data-testid="table"]')
+    expect(table.attributes('data-total')).toBe('120')
+    expect(table.attributes('data-page-size')).toBe('50')
+  })
+
+  it('changing page puts it in the URL and asks for that page', async () => {
+    const w = mountIt()
+    await flushPromises()
+    w.findComponent(DataTable).vm.$emit('page-change', 2)
+    await flushPromises()
+    expect(state.route.query.page).toBe('2')
+    expect(lastParams()).toEqual(expect.objectContaining({ page: '2', limit: '50' }))
+  })
+
+  it('on page 3, changing the stage/situation selector goes back to page 1', async () => {
+    state.route.query = ({ view: 'list', page: '3' })
+    const w = mountIt()
+    await flushPromises()
+    expect(lastParams().page).toBe('3')
+    w.findComponent(Select).vm.$emit('update:modelValue', 'perdida')
+    await flushPromises()
+    expect(state.route.query).not.toHaveProperty('page')
+    expect(state.route.query.list_filter).toBe('perdida')
+    expect(lastParams()).toEqual(expect.objectContaining({ page: '1', status: 'perdida' }))
+  })
+
+  it('on page 3, a change in the screen filters goes back to page 1', async () => {
+    state.route.query = ({ view: 'list', page: '3' })
+    const w = mountIt()
+    await flushPromises()
+    await w.setProps({ filters: { unit_id: 'u2' } })
+    await flushPromises()
+    expect(state.route.query).not.toHaveProperty('page')
+    expect(lastParams()).toEqual(expect.objectContaining({ page: '1', unit_id: 'u2' }))
+  })
+
+  it('restores the selector and the page from ?list_filter=&page= on reload', async () => {
+    state.route.query = ({ view: 'list', list_filter: 's2', page: '2' })
+    const w = mountIt()
+    await flushPromises()
+    expect(w.find('[data-testid="list-filter"]').attributes('data-value')).toBe('s2')
+    expect(lastParams()).toEqual({ unit_id: 'u1', page: '2', limit: '50', stage_id: 's2', status: 'aberta' })
+  })
+
+  it('the selector lists Todos, each stage in pipeline order, then Convertidos, Perdidos, Cancelados', async () => {
+    const w = mountIt()
+    await flushPromises()
+    expect(w.findAll('[data-testid="filter-option"]').map(o => o.attributes('data-value')))
+      .toEqual(['all', 's1', 's2', 'convertida', 'perdida', 'cancelada'])
+  })
+
+  it('a stage sends stage_id + status=aberta; Perdidos sends only status=perdida', async () => {
+    const w = mountIt()
+    await flushPromises()
+    w.findComponent(Select).vm.$emit('update:modelValue', 's1')
+    await flushPromises()
+    expect(lastParams()).toEqual(expect.objectContaining({ stage_id: 's1', status: 'aberta' }))
+    w.findComponent(Select).vm.$emit('update:modelValue', 'perdida')
+    await flushPromises()
+    expect(lastParams()).toEqual({ unit_id: 'u1', page: '1', limit: '50', status: 'perdida' })
+  })
+
+  it('shows closed deals: an open one shows its stage, a lost one its situation', async () => {
+    const w = mountIt()
+    await flushPromises()
+    const stages = w.findAll('[data-col="stage"]').map(c => c.text())
+    expect(stages).toEqual(['Potencial', 'Perdida'])
+    expect(w.findAll('[data-col="seller"]').map(c => c.text())).toEqual(['Vend One', 'Vend One'])
+  })
+
+  it('no selection or bulk delete for someone who is not super admin', async () => {
+    const w = mountIt()
+    await flushPromises()
+    expect(w.findAll('[data-col="select"]')).toHaveLength(0)
+    expect(w.find('[data-testid="select-all"]').exists()).toBe(false)
+  })
+
+  it('super admin selects rows and deletes them after confirming, then the page reloads', async () => {
+    auth.user = { is_super_admin: true }
+    sales.delete.mockReturnValue(ok({}))
+    const w = mountIt()
+    await flushPromises()
+    await w.findAll('[data-col="select"] input')[1].trigger('change')
+    await w.find('[data-testid="bulk-delete"]').trigger('click')
+    sales.list.mockClear()
+    await w.find('[data-testid="bulk-ok"]').trigger('click')
+    await flushPromises()
+    expect(sales.delete).toHaveBeenCalledTimes(1)
+    expect(sales.delete).toHaveBeenCalledWith('d2')
+    expect(sales.list).toHaveBeenCalled()
+    expect(w.emitted('changed')).toBeTruthy()
+  })
+
+  it('clicking a deal opens its dialog with its stage rule', async () => {
+    sales.list.mockReturnValue(ok({ opportunities: [deal('d3', { stage_id: 's2' })], total: 1, has_more: false }))
+    const w = mountIt()
+    await flushPromises()
+    await w.find('[data-testid="open-deal"]').trigger('click')
+    expect(w.find('[data-testid="dialog"]').text()).toBe('d3|true')
+  })
+})
