@@ -9,8 +9,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { PageHeader, DateRangePicker, ConfirmDialog } from '@/components/shared'
 import { SquareKanban, Store, UserRound, X, GitBranch } from 'lucide-vue-next'
 import { useDateRange } from '@/composables/useDateRange'
+import { useCrmDealFilters, useLatest, QUICK_FILTERS } from '@/composables/useCrmDealFilters'
 import { crmService, salesOpportunitiesService } from '@/services/api'
-import type { CRMPipeline, SalesOpportunity, SalesScopeInfo, SalesSummary } from '@/services/api'
+import type { CRMPipeline, SalesOpportunity, SalesSummary } from '@/services/api'
 import { getErrorMessage } from '@/lib/api-utils'
 import { formatCurrency } from '@/lib/currency'
 import CrmPipelineBoard from '@/components/crm/CrmPipelineBoard.vue'
@@ -47,33 +48,10 @@ function choosePipeline(id: unknown) {
   if (typeof id === 'string') router.replace({ query: { ...route.query, pipeline: id } })
 }
 
-// Filters: the same ones as the Central (store/seller for supervisors; quick filters for everyone). The server
-// applies them identically to the cards, the column totals and the indicators.
-const scopeInfo = ref<SalesScopeInfo>({ scope: 'own', sellers: [], units: [] })
-const unitFilter = ref('all')
-const sellerFilter = ref('all')
-type QuickKey = 'has_meeting' | 'from_ad' | 'ai' | 'unassigned' | 'task_overdue'
-const QUICK_FILTERS: { key: QuickKey; labelKey: string }[] = [
-  { key: 'has_meeting', labelKey: 'sales.quickHasMeeting' },
-  { key: 'from_ad', labelKey: 'sales.quickFromAd' },
-  { key: 'ai', labelKey: 'sales.quickAI' },
-  { key: 'unassigned', labelKey: 'sales.quickUnassigned' },
-  { key: 'task_overdue', labelKey: 'sales.quickTaskOverdue' },
-]
-const quick = ref<Record<QuickKey, boolean>>({ has_meeting: false, from_ad: false, ai: false, unassigned: false, task_overdue: false })
-const filterParams = computed(() => {
-  const p: Record<string, string> = {}
-  if (sellerFilter.value !== 'all') p.assigned_user_id = sellerFilter.value
-  if (unitFilter.value !== 'all') p.unit_id = unitFilter.value
-  for (const k of QUICK_FILTERS) if (quick.value[k.key]) p[k.key] = 'true'
-  return p
-})
-const hasFilters = computed(() => unitFilter.value !== 'all' || sellerFilter.value !== 'all' || QUICK_FILTERS.some(k => quick.value[k.key]))
-function clearFilters() {
-  unitFilter.value = 'all'
-  sellerFilter.value = 'all'
-  for (const k of QUICK_FILTERS) quick.value[k.key] = false
-}
+// Filters: the same ones as the Central (store/seller for supervisors; quick filters for everyone), kept in the URL.
+// The server applies them identically to the cards, the column totals and the indicators.
+const { unitFilter, sellerFilter, quick, toggleQuick, filterParams, hasFilters, clearFilters, scopeInfo } = useCrmDealFilters()
+const latest = useLatest()
 
 // Indicators of the selected pipeline: open deals and their value are "now"; the conversion is over the period.
 const { selectedRange, customDateRange, isDatePickerOpen, dateRange, formatDateRangeDisplay, applyCustomRange: applyRangeBase } =
@@ -85,8 +63,8 @@ async function fetchSummary() {
   if (!pipeline.value) return
   try {
     const { from, to } = dateRange.value
-    const { data } = await salesOpportunitiesService.summary({ ...filterParams.value, from, to, pipeline_id: pipeline.value.id })
-    summary.value = data.data
+    const res = await latest('summary', salesOpportunitiesService.summary({ ...filterParams.value, from, to, pipeline_id: pipeline.value.id }))
+    if (res) summary.value = res.data.data
   } catch (e) {
     toast.error(getErrorMessage(e, t('crmDeals.loadFailed')))
   }
@@ -143,7 +121,6 @@ function handleLose(o: SalesOpportunity) {
 }
 
 onMounted(async () => {
-  salesOpportunitiesService.scope().then(r => { scopeInfo.value = r.data.data }).catch(() => {})
   await fetchPipelines()
 })
 </script>
@@ -214,7 +191,7 @@ onMounted(async () => {
           :aria-pressed="quick[k.key]"
           class="rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           :class="quick[k.key] ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-muted-foreground hover:text-foreground'"
-          @click="quick[k.key] = !quick[k.key]"
+          @click="toggleQuick(k.key)"
         >{{ $t(k.labelKey) }}</button>
         <Button v-if="hasFilters" variant="ghost" size="sm" class="h-7 text-xs" @click="clearFilters">
           <X class="mr-1 h-3 w-3" aria-hidden="true" />{{ $t('common.clear') }}

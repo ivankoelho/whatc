@@ -108,6 +108,41 @@ describe('DealsView', () => {
     expect(w.find('[data-testid="won-dialog"]').exists()).toBe(false)
   })
 
+  it('a summary for an older filter that arrives late is not shown (Foco 4)', async () => {
+    route.query = reactive({ pipeline: 'p1' })
+    let releaseOld!: () => void
+    sales.summary
+      .mockReturnValueOnce(new Promise(res => { releaseOld = () => res({ data: { data: { abertas: 111, valor_prospecto: 0, conversion_rate: 0, stages: [] } } }) }))
+      .mockReturnValueOnce(ok({ abertas: 7, valor_prospecto: 0, conversion_rate: 0, stages: [] }))
+    const w = mountIt()
+    await flushPromises()
+    route.query.unit_id = 'u1'
+    await flushPromises()
+    releaseOld()
+    await flushPromises()
+    const text = w.find('[data-testid="deal-indicators"]').text()
+    expect(text).toContain('7')
+    expect(text).not.toContain('111')
+  })
+
+  it('a filter in the URL reaches the summary and the board', async () => {
+    route.query = reactive({ pipeline: 'p1', unit_id: 'u1', from_ad: 'true' })
+    mountIt()
+    await flushPromises()
+    expect(sales.summary).toHaveBeenCalledWith(expect.objectContaining({ unit_id: 'u1', from_ad: 'true' }))
+  })
+
+  it('a URL change that is not a filter (?opportunity=, ?view=) does not refetch the summary', async () => {
+    route.query = reactive({ pipeline: 'p1' })
+    mountIt()
+    await flushPromises()
+    sales.summary.mockClear()
+    route.query.opportunity = 'd9'
+    route.query.view = 'list'
+    await flushPromises()
+    expect(sales.summary).not.toHaveBeenCalled()
+  })
+
   it('Perdido opens the loss dialog and changes nothing by itself', async () => {
     const w = await dropOn('lose')
     expect(w.find('[data-testid="lose-dialog"]').exists()).toBe(true)

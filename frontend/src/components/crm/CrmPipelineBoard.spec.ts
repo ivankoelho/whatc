@@ -101,6 +101,22 @@ describe('CrmPipelineBoard', () => {
     expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's2', task_overdue: 'true' }))
   })
 
+  it('columns for an older filter that arrive late are not shown (Foco 4)', async () => {
+    let releaseOld!: () => void
+    const oldS1 = new Promise(res => { releaseOld = () => res({ data: { data: { opportunities: [deal('stale', 's1')], total: 1, has_more: false } } }) })
+    sales.list.mockImplementation((p: Record<string, string>) => {
+      if (p.stage_id === 's1' && p.unit_id === 'u1') return oldS1
+      return ok({ opportunities: p.stage_id === 's1' ? [deal('fresh', 's1')] : [], total: p.stage_id === 's1' ? 1 : 0, has_more: false })
+    })
+    const w = mountIt()
+    await flushPromises()
+    await w.setProps({ filters: { unit_id: 'u2' } })
+    await flushPromises()
+    releaseOld()
+    await flushPromises()
+    expect(w.findAll('[data-testid="card"]').map(c => c.text())).toEqual(['fresh'])
+  })
+
   it('opens ?opportunity=<id> in the popup and cleans the URL', async () => {
     route.query = reactive({ pipeline: 'p1', opportunity: 'd9' })
     sales.get.mockReturnValue(ok(deal('d9', 's2')))

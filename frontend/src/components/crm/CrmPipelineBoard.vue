@@ -12,6 +12,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
 import { Plus, Trophy, XCircle } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { useLatest } from '@/composables/useCrmDealFilters'
 import { crmService, salesOpportunitiesService } from '@/services/api'
 import type { CRMPipeline, CRMStage, SalesOpportunity } from '@/services/api'
 import SalesOpportunityCard from '@/components/sales/SalesOpportunityCard.vue'
@@ -66,19 +67,24 @@ function paramsFor(stageId: string, offset: number): Record<string, string> {
   return { ...props.filters, stage_id: stageId, status: 'aberta', limit: String(PAGE_SIZE), offset: String(offset) }
 }
 
+// Each column's requests share the key column:<stage_id>: a newer load (filters changed, refresh) drops an older
+// response still in flight, so the board never shows cards of a previous filter.
+const latest = useLatest()
+
 async function loadAll() {
   loading.value = true
   failed.value = false
   try {
     const list = stages.value
-    const results = await Promise.all(list.map(s => salesOpportunitiesService.list(paramsFor(s.id, 0))))
+    const results = await Promise.all(list.map(s => latest(`column:${s.id}`, salesOpportunitiesService.list(paramsFor(s.id, 0)))))
+    if (results.some(r => !r)) return
     columns.value = list.map((stage, i) => {
-      const { opportunities, total, has_more } = results[i].data.data
+      const { opportunities, total, has_more } = results[i]!.data.data
       return { stage, items: [...opportunities].sort(byOpenedAtDesc), offset: opportunities.length, total, hasMore: has_more, loadingMore: false }
     })
+    loading.value = false
   } catch {
     failed.value = true
-  } finally {
     loading.value = false
   }
 }
@@ -86,7 +92,9 @@ async function loadAll() {
 async function loadMore(col: Column) {
   col.loadingMore = true
   try {
-    const { data } = await salesOpportunitiesService.list(paramsFor(col.stage.id, col.offset))
+    const res = await latest(`column:${col.stage.id}`, salesOpportunitiesService.list(paramsFor(col.stage.id, col.offset)))
+    if (!res) return
+    const { data } = res
     col.items.push(...data.data.opportunities)
     col.offset += data.data.opportunities.length
     col.total = data.data.total
