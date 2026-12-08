@@ -37,7 +37,24 @@ import (
 // already-open opportunity must not reassign it away from whoever already
 // owns it (same "reassigning the contact never moves this opportunity"
 // invariant the chatbot path already relies on).
-func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceTransferID *uuid.UUID, source models.SalesOpportunityEventSource, interest string, estimatedValue *float64, assignedUserIDOverride *uuid.UUID, apply ...func(*models.SalesOpportunity)) (*models.SalesOpportunity, error) {
+//
+// stageID, when non-nil, is the stage a NEW opportunity starts in (the board's "+ Negócio rápido", CRM etapa 5)
+// instead of the default pipeline's first one. It must be a live stage of the contact's organization
+// (errChosenStageGone otherwise, also when it is deleted before the insert locks it); a retriggered opportunity
+// keeps its own stage.
+func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceTransferID *uuid.UUID, source models.SalesOpportunityEventSource, interest string, estimatedValue *float64, assignedUserIDOverride *uuid.UUID, stageID *uuid.UUID, apply ...func(*models.SalesOpportunity)) (*models.SalesOpportunity, error) {
+	var chosen *models.CRMStage
+	if stageID != nil {
+		var s models.CRMStage
+		if err := a.DB.Where("id = ? AND organization_id = ?", *stageID, contact.OrganizationID).First(&s).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, errChosenStageGone
+			}
+			return nil, err
+		}
+		chosen = &s
+	}
+
 	var existing models.SalesOpportunity
 	err := a.DB.Where("organization_id = ? AND contact_id = ? AND status = ?",
 		contact.OrganizationID, contact.ID, models.SalesOpportunityStatusAberta).
@@ -80,6 +97,13 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 		opp.StageID = &stages[0].ID
 		opp.Stage = legacyStageFor(stages, stages[0].ID)
 	}
+	if chosen != nil {
+		stages, err := pipelineStages(a.DB, contact.OrganizationID, chosen.PipelineID)
+		if err != nil {
+			return nil, err
+		}
+		opp.StageID, opp.Stage = &chosen.ID, legacyStageFor(stages, chosen.ID)
+	}
 	// apply fills extra fields of a genuinely NEW opportunity (quantity, unit); like
 	// interest and value, they are ignored when an open one is merely retriggered.
 	for _, fn := range apply {
@@ -89,6 +113,9 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 	txErr := a.DB.Transaction(func(tx *gorm.DB) error {
 		if opp.StageID != nil {
 			err := lockLiveStage(tx, *opp.StageID)
+			if errors.Is(err, gorm.ErrRecordNotFound) && chosen != nil { // the chosen column is gone: never another one
+				return errChosenStageGone
+			}
 			if errors.Is(err, gorm.ErrRecordNotFound) { // the first stage was deleted meanwhile: take the new first one
 				stages, serr := defaultPipelineStages(tx, contact.OrganizationID)
 				if serr != nil || len(stages) == 0 {
@@ -149,6 +176,8 @@ type createSalesOpportunityRequest struct {
 	EstimatedValue    *float64  `json:"estimated_value"`
 	EstimatedQuantity *float64  `json:"estimated_quantity"`
 	UnitOfMeasure     *string   `json:"unit_of_measure"`
+	// StageID opens the opportunity in that stage instead of the first one (CRM etapa 5, "+ Negócio rápido").
+	StageID string `json:"stage_id"`
 	// No realized_* here on purpose: nothing has been realized when an
 	// opportunity opens. They are set on conversion (or by X2 reconciliation).
 }
@@ -160,6 +189,9 @@ type createSalesOpportunityRequest struct {
 // rule and event log as the automatic path — if the contact already has an
 // open opportunity, this returns that one (with a "retriggered" event)
 // instead of erroring, same as the chatbot would.
+// errChosenStageGone: the stage a new opportunity was asked to start in is not a live stage of its organization.
+var errChosenStageGone = errors.New("chosen stage is not a live stage of the organization")
+
 func (a *App) CreateSalesOpportunity(r *fastglue.Request) error {
 	orgID, userID, err := a.requireAuth(r, models.ResourceSalesOpportunities, models.ActionWrite)
 	if err != nil {
@@ -187,10 +219,22 @@ func (a *App) CreateSalesOpportunity(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "unit_of_measure must be one of: UN, M, M2, KG, PCT, CX", nil, "")
 	}
 
-	opp, err := a.createOrRetriggerSalesOpportunity(contact, nil, models.SalesOpportunityEventSourceManual, req.Interest, req.EstimatedValue, &userID, func(o *models.SalesOpportunity) {
+	var stageID *uuid.UUID
+	if req.StageID != "" {
+		id, perr := uuid.Parse(req.StageID)
+		if perr != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid stage_id", nil, "")
+		}
+		stageID = &id
+	}
+
+	opp, err := a.createOrRetriggerSalesOpportunity(contact, nil, models.SalesOpportunityEventSourceManual, req.Interest, req.EstimatedValue, &userID, stageID, func(o *models.SalesOpportunity) {
 		o.EstimatedQuantity = req.EstimatedQuantity
 		o.UnitOfMeasure = unit
 	})
+	if errors.Is(err, errChosenStageGone) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "stage_id must be a live stage of this organization", nil, "")
+	}
 	if err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create opportunity", nil, "")
 	}

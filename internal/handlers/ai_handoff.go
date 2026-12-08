@@ -243,7 +243,7 @@ func (a *App) handoffFromAIOutcome(account *models.WhatsAppAccount, contact *mod
 		if wanted {
 			existingID, existed := a.openOpportunityID(contact)
 			opp, err := a.createOrRetriggerSalesOpportunity(contact, nil, models.SalesOpportunityEventSourceSystem,
-				formatInterest(q), nil, nil, applyQualification(q),
+				formatInterest(q), nil, nil, nil, applyQualification(q),
 				// the contact's own account owner may belong to ANOTHER unit: an opportunity the
 				// agent opens belongs to whoever takes the attendance, not to a stranger
 				func(o *models.SalesOpportunity) { o.AssignedUserID = nil; o.CreatedByAI = true })
