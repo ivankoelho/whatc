@@ -50,6 +50,41 @@ func TestExecChatButtons_CreateOpportunityFlagOpensOpportunity(t *testing.T) {
 	assert.Equal(t, first.ID, *opp.StageID)
 }
 
+// CRM etapa 3: the chatbot opens the opportunity in the pipeline's first stage, whatever it is, not in the stage
+// mapped from the "potencial" enum.
+func TestExecChatButtons_CreateOpportunityUsesPipelineFirstStage(t *testing.T) {
+	app, org, account, contact, session := newGraphTestFixtures(t)
+	var potencial models.CRMStage
+	require.NoError(t, app.DB.Where("organization_id = ? AND position = 0", org.ID).First(&potencial).Error)
+	triagem := models.CRMStage{BaseModel: models.BaseModel{ID: uuid.New()}, OrganizationID: org.ID,
+		PipelineID: potencial.PipelineID, Name: "Triagem", Color: "#10b981", Position: -1}
+	require.NoError(t, app.DB.Create(&triagem).Error)
+
+	flow := &models.ChatbotFlow{
+		BaseModel: models.BaseModel{ID: uuid.New()}, OrganizationID: org.ID,
+		WhatsAppAccount: account.Name, Name: "menu-opportunity-first-stage", IsEnabled: true,
+		Graph: models.JSONB{
+			"version": 2, "entry_node": "b1",
+			"nodes": []any{
+				map[string]any{"id": "b1", "type": "buttons", "label": "menu",
+					"config": map[string]any{"body": "O que deseja?",
+						"buttons": []any{map[string]any{"id": "realizar_pedido", "title": "Realizar pedido", "create_opportunity": true}}}},
+				map[string]any{"id": "e1", "type": "end", "label": "done"},
+			},
+			"edges": []any{map[string]any{"from": "b1", "to": "e1", "condition": "button:realizar_pedido"}},
+		},
+	}
+	require.NoError(t, app.DB.Create(flow).Error)
+	require.NoError(t, app.runChatGraph(account, contact, session, flow, "start", "", nil))
+	require.NoError(t, app.runChatGraph(account, contact, session, flow, "", "realizar_pedido", nil))
+
+	var opp models.SalesOpportunity
+	require.NoError(t, app.DB.Where("contact_id = ?", contact.ID).First(&opp).Error)
+	require.NotNil(t, opp.StageID)
+	assert.Equal(t, triagem.ID, *opp.StageID)
+	assert.Equal(t, models.SalesOpportunityStagePotencial, opp.Stage, "the enum is still written for the old screens")
+}
+
 // TestExecChatButtons_CreateOpportunityStillFiresWhenTeamIDInvalid verifies
 // that create_opportunity: true still opens a sales funnel entry even when
 // the same button's team_id fails to resolve (foreign-org id here, mirroring

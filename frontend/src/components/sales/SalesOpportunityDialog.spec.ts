@@ -58,7 +58,7 @@ describe('SalesOpportunityDialog', () => {
     expect(w.find('[data-testid="dialog-stage"]').text()).toBe('Potential')
     expect(svc.listEvents).toHaveBeenCalledWith('s1')
     expect(w.find('[data-testid="dialog-events"]').text()).toContain('Opportunity opened')
-    expect(w.find('[data-testid="dialog-events"]').text()).toContain('Changed stage')
+    expect(w.findAll('[data-testid="dialog-events"] li').map(li => li.text())[0]).toContain('Changed stage') // newest first
   })
 
   it('fills itself when it is mounted already open, which is how the board uses it', async () => {

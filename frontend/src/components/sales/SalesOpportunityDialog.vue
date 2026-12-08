@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { salesOpportunitiesService, salesFeaturesService } from '@/services/api'
 import type { SalesOpportunity, SalesOpportunityEvent, SalesDirecionamento } from '@/services/api'
-import { SALES_UNITS, parseDecimalInput } from '@/lib/salesUnits'
+import { SALES_UNITS, parseDecimalInput, unitAbbr } from '@/lib/salesUnits'
 import { formatMoneyInput } from '@/lib/currency'
 import { getErrorMessage } from '@/lib/api-utils'
 import { getInitials, getAvatarGradient, formatDate } from '@/lib/utils'
@@ -102,7 +102,7 @@ async function loadEvents() {
   eventsLoading.value = true
   try {
     const { data } = await salesOpportunitiesService.listEvents(props.opportunity.id)
-    events.value = data.data.events ?? []
+    events.value = (data.data.events ?? []).slice().reverse() // newest first: the list scrolls back in time
   } catch {
     events.value = [] // the history is context: its failure never blocks editing
   } finally {
@@ -295,7 +295,7 @@ function resolve(kind: 'convert' | 'lose') {
               <SelectTrigger data-testid="dialog-unit"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem :value="NONE">{{ $t('sales.unitNone') }}</SelectItem>
-                <SelectItem v-for="u in SALES_UNITS" :key="u" :value="u">{{ $t('sales.units.' + u) }}</SelectItem>
+                <SelectItem v-for="u in SALES_UNITS" :key="u" :value="u"><span class="font-medium">{{ unitAbbr(u) }}</span><template #description>{{ $t('sales.units.' + u) }}</template></SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -307,7 +307,7 @@ function resolve(kind: 'convert' | 'lose') {
             <p v-if="opportunity.conversion_source === 'xprocess'" class="text-[11px] text-muted-foreground">{{ $t('sales.realizedValueX2Note') }}</p>
           </div>
           <div class="space-y-1.5">
-            <Label>{{ $t('sales.realizedQuantity') }}<span v-if="opportunity.unit_of_measure"> ({{ opportunity.unit_of_measure }})</span></Label>
+            <Label>{{ $t('sales.realizedQuantity') }}<span v-if="opportunity.unit_of_measure"> ({{ unitAbbr(opportunity.unit_of_measure) }})</span></Label>
             <Input v-model="realizedQuantity" data-testid="dialog-realized-quantity" type="text" inputmode="decimal" placeholder="0" />
           </div>
           <div class="space-y-1.5">
@@ -348,7 +348,7 @@ function resolve(kind: 'convert' | 'lose') {
         <div class="space-y-1.5">
           <h4 class="text-sm font-medium">{{ $t('sales.history') }}</h4>
           <div v-if="eventsLoading" class="flex justify-center py-2"><Loader2 class="h-4 w-4 animate-spin text-muted-foreground" aria-hidden="true" /></div>
-          <ul v-else-if="events.length" data-testid="dialog-events" class="space-y-1.5 text-xs text-muted-foreground">
+          <ul v-else-if="events.length" data-testid="dialog-events" class="max-h-[6.75rem] space-y-1.5 overflow-y-auto pr-1 text-xs text-muted-foreground">
             <li v-for="e in events" :key="e.id" class="flex items-center gap-2"><span class="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/50" aria-hidden="true" /><span class="min-w-0 flex-1 truncate text-foreground">{{ eventLabel(e) }}</span><span class="shrink-0 tabular-nums">{{ when(e.created_at) }}</span></li>
           </ul>
           <p v-else class="text-xs text-muted-foreground">{{ $t('sales.historyEmpty') }}</p>

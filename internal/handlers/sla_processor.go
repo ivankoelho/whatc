@@ -774,15 +774,19 @@ func (p *SLAProcessor) processOccurrenceSLA(orgID uuid.UUID, now time.Time) {
 }
 
 // processSalesOpportunitySLA marks sla_breached=true/sla_breached_at=now for
-// opportunities that have sat in "direcionada" for more than 7 days (spec
-// §6). Only marks — no auto-close, no escalation, same non-objective as
-// processOccurrenceSLA.
+// open opportunities that have sat in their stage longer than the stage's
+// sla_days (CRM etapa 3; the seeded "Direcionada" keeps the old 7 days).
+// A stage without sla_days never breaches. Only marks — no auto-close, no
+// escalation, same non-objective as processOccurrenceSLA.
 func (p *SLAProcessor) processSalesOpportunitySLA(orgID uuid.UUID, now time.Time) {
-	deadline := now.Add(-7 * 24 * time.Hour)
-	if err := p.app.DB.Model(&models.SalesOpportunity{}).
-		Where("organization_id = ? AND stage = ? AND status = ? AND stage_changed_at < ? AND sla_breached = ?",
-			orgID, models.SalesOpportunityStageDirecionada, models.SalesOpportunityStatusAberta, deadline, false).
-		Updates(map[string]any{"sla_breached": true, "sla_breached_at": now}).Error; err != nil {
+	if err := p.app.DB.Exec(`
+		UPDATE sales_opportunities so
+		SET sla_breached = true, sla_breached_at = ?, updated_at = ?
+		FROM crm_stages s
+		WHERE s.id = so.stage_id AND s.deleted_at IS NULL AND s.sla_days IS NOT NULL
+		  AND so.organization_id = ? AND so.status = ? AND so.sla_breached = false AND so.deleted_at IS NULL
+		  AND so.stage_changed_at < ?::timestamptz - s.sla_days * interval '1 day'`,
+		now, now, orgID, models.SalesOpportunityStatusAberta, now).Error; err != nil {
 		p.app.Log.Error("Failed to mark sales opportunity SLA breach", "error", err, "organization_id", orgID)
 	}
 }

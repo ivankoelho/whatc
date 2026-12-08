@@ -94,6 +94,26 @@ Implementação (2026-12-08, branch `feature/crm-etapa2-permissoes` sobre `featu
   `sales_direcionamento_enabled` está ligado **e** a etapa tem `requires_direcionamento`. O interruptor
   diz se a regra existe; a etapa diz onde e com quantos dias. Textos dos widgets ficam genéricos.
 
+Implementação (2026-12-08, branch `feature/crm-etapa3-escrita-dual` sobre `feature/crm-etapa2-permissoes`):
+- `ChangeSalesOpportunityStage` aceita `stage_id` (vence) ou `stage` (via `legacy_key` do pipeline da
+  oportunidade); grava `stage_id` + enum (`legacyStageFor`: chave própria, senão a legada mais próxima à
+  esquerda, senão `potencial`); etapa de outra org/pipeline → 400; mesma etapa → no-op.
+- Direcionamento exigido por `requires_direcionamento` da etapa de destino, ainda sujeito ao interruptor da org.
+- Toda mudança zera `sla_breached` (relógio por etapa).
+- Criação (manual e chatbot) na primeira etapa do pipeline padrão.
+- Listagem: filtro `stage_id` (uuid inválido → 400); resposta ganha `stage_id`; eventos expõem
+  `from/to_stage_id` e `from/to_stage_name` (aditivo).
+- SLA: `processSalesOpportunitySLA` lê `sla_days` da etapa atual (join em `crm_stages`), sob o interruptor da
+  org; etapa sem `sla_days` nunca vence. Widgets já contavam por status/`sla_breached`, sem nomear etapas.
+- Fica para a etapa 5 (frontend): "concluir só a partir de Direcionada" em `SalesOpportunityDialog.vue`.
+- Validação da revisão: mudança de etapa em transação com `SELECT ... FOR UPDATE` (estado relido, mudança e
+  evento juntos); testes de evento único com snapshots coerentes, concorrência (10 rodadas), SLA nas transições
+  e com o interruptor da org desligado, chatbot com etapa inicial personalizada e caminhos legados
+  (filtro `stage`, movimento por enum, converter, perder).
+- **Ressalvas registradas:** `go test -race` não executado (ambiente sem CGO). O teste concorrente passou 5 vezes
+  com a trava e falhou sem ela ("event 1 leaves where the previous arrived"); é evidência, não substitui o
+  detector de corrida.
+
 ## Etapa 4 — API de etapas
 - `internal/handlers/crm_stages.go`: GET pipelines, POST/PUT/DELETE etapa, PUT ordem (§4.1, §4.4).
 - Auditoria com `audit.LogAuditTx` na mesma transação.

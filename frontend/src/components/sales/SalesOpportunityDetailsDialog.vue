@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { salesOpportunitiesService } from '@/services/api'
 import type { SalesOpportunity } from '@/services/api'
-import { SALES_UNITS, parseDecimalInput } from '@/lib/salesUnits'
+import { SALES_UNITS, parseDecimalInput, unitAbbr } from '@/lib/salesUnits'
 import { formatMoneyInput } from '@/lib/currency'
 import MoneyInput from '@/components/sales/MoneyInput.vue'
 import { getErrorMessage } from '@/lib/api-utils'
@@ -115,7 +115,7 @@ async function save() {
               <SelectTrigger data-testid="sales-details-unit"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem :value="NONE">{{ $t('sales.unitNone') }}</SelectItem>
-                <SelectItem v-for="u in SALES_UNITS" :key="u" :value="u">{{ $t('sales.units.' + u) }}</SelectItem>
+                <SelectItem v-for="u in SALES_UNITS" :key="u" :value="u"><span class="font-medium">{{ unitAbbr(u) }}</span><template #description>{{ $t('sales.units.' + u) }}</template></SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -135,7 +135,7 @@ async function save() {
           </p>
         </div>
         <div class="space-y-2">
-          <Label>{{ $t('sales.realizedQuantity') }}<span v-if="opportunity.unit_of_measure"> ({{ opportunity.unit_of_measure }})</span></Label>
+          <Label>{{ $t('sales.realizedQuantity') }}<span v-if="opportunity.unit_of_measure"> ({{ unitAbbr(opportunity.unit_of_measure) }})</span></Label>
           <Input v-model="realizedQuantity" data-testid="sales-details-realized-quantity" type="text" inputmode="decimal" placeholder="0" />
         </div>
         <div class="space-y-2">
