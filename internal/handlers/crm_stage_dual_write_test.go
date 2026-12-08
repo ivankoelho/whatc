@@ -421,13 +421,17 @@ func TestCRMCreateInStage_ConcurrentCreatesMakeOneDeal(t *testing.T) {
 	const n = 10
 	ids := make([]uuid.UUID, n)
 	codes := make([]int, n)
+	existing := make([]bool, n)
 	var wg sync.WaitGroup
 	for i := 0; i < n; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			req, id := f.createIn(t, f.agent.ID, f.stages[i%3].ID.String())
+			req, id := f.createIn(t, f.agent.ID, f.stages[i%2].ID.String()) // stages[2] (Direcionada) refuses new deals
 			ids[i], codes[i] = id, testutil.GetResponseStatusCode(req)
+			if codes[i] == fasthttp.StatusOK {
+				existing[i] = existingFlag(t, req)
+			}
 		}(i)
 	}
 	wg.Wait()
@@ -441,6 +445,43 @@ func TestCRMCreateInStage_ConcurrentCreatesMakeOneDeal(t *testing.T) {
 	assert.EqualValues(t, 1, f.events(t, open[0].ID, models.SalesOpportunityEventOpened))
 	assert.EqualValues(t, n-1, f.events(t, open[0].ID, models.SalesOpportunityEventRetriggered))
 	assert.EqualValues(t, 0, f.events(t, open[0].ID, models.SalesOpportunityEventStageChanged))
+	created := 0
+	for _, e := range existing {
+		if !e {
+			created++
+		}
+	}
+	assert.Equal(t, 1, created, "exactly one caller is told it created the deal; the others get existing=true")
+}
+
+// A new deal has no direcionamento, so it can't start in a stage that requires one (moving there would be refused
+// too). The contact's existing deal still comes back, unchanged; with the organization's switch off it is allowed.
+func TestCRMCreateInStage_StageThatNeedsDirecionamento(t *testing.T) {
+	f := newCRMFixture(t)
+	direcionada := f.stages[2]
+	require.True(t, direcionada.RequiresDirecionamento)
+
+	req, _ := f.createIn(t, f.agent.ID, direcionada.ID.String())
+	testutil.AssertErrorResponse(t, req, fasthttp.StatusBadRequest, "requires a direcionamento")
+	var n int64
+	require.NoError(t, f.app.DB.Model(&models.SalesOpportunity{}).Where("contact_id = ?", f.contact.ID).Count(&n).Error)
+	assert.Zero(t, n, "nothing created")
+
+	existing := f.create(t)
+	req, id := f.createIn(t, f.agent.ID, direcionada.ID.String())
+	require.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, existing.ID, id)
+	assert.True(t, existingFlag(t, req))
+	assert.Equal(t, f.stages[0].ID, *reload(t, f.app.DB, id).StageID)
+}
+
+func TestCRMCreateInStage_StageThatNeedsDirecionamento_SwitchOff(t *testing.T) {
+	f := newCRMFixture(t)
+	require.NoError(t, f.app.DB.Model(f.org).Update("settings", models.JSONB{"sales_direcionamento_enabled": false}).Error)
+	req, id := f.createIn(t, f.agent.ID, f.stages[2].ID.String())
+	require.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, f.stages[2].ID, *reload(t, f.app.DB, id).StageID)
+	assert.False(t, existingFlag(t, req))
 }
 
 func TestCRMCreateInStage_NeedsSalesWrite(t *testing.T) {

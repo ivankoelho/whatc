@@ -335,4 +335,27 @@ describe('CrmPipelineBoard', () => {
     await flushPromises()
     expect(w.find('[data-testid="quick-deal"]').exists()).toBe(false)
   })
+
+  it('no quick deal on a stage that requires a direcionamento (a new deal has none)', async () => {
+    const needs = { ...pipeline, stages: pipeline.stages.map(s => s.id === 's3' ? { ...s, requires_direcionamento: true } : s) }
+    const w = mountIt({ pipeline: needs })
+    await flushPromises()
+    expect(w.find('[data-stage-id="s3"] [data-testid="quick-deal"]').exists()).toBe(false)
+    expect(w.find('[data-stage-id="s1"] [data-testid="quick-deal"]').exists()).toBe(true)
+  })
+
+  it('after a move, "load more" continues from the right place in both columns', async () => {
+    sales.list.mockImplementation((p: Record<string, string>) =>
+      ok({ opportunities: p.stage_id === 's1' ? [deal('d1', 's1')] : p.stage_id === 's2' ? [deal('d2', 's2')] : [], total: 30, has_more: p.stage_id !== 's3' }))
+    sales.moveToStage.mockReturnValue(ok({ ...deal('d1', 's2') }))
+    const w = mountIt()
+    await flushPromises()
+    await drag(w, 'col-s2')
+    sales.list.mockClear()
+    await w.find('[data-stage-id="s1"] [data-testid="load-more"]').trigger('click')
+    await w.find('[data-stage-id="s2"] [data-testid="load-more"]').trigger('click')
+    await flushPromises()
+    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's1', offset: '0' }))
+    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's2', offset: '2' }))
+  })
 })

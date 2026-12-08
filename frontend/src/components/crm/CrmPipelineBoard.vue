@@ -98,6 +98,13 @@ async function loadMore(col: Column) {
   }
 }
 
+// A card that moved in or out of a loaded column shifts its server-side page by one.
+function shiftPage(col: Column | undefined, by: 1 | -1) {
+  if (!col) return
+  col.offset += by
+  col.total += by
+}
+
 const totalsOf = (stageId: string) => props.stageTotals[stageId] ?? { count: 0, value: 0 }
 const columnOf = (stageId: string) => columns.value.find(c => c.stage.id === stageId)
 
@@ -153,6 +160,8 @@ async function onColumnChange(toCol: Column, evt: { added?: { element: SalesOppo
     const { data } = await salesOpportunitiesService.moveToStage(opp.id, toCol.stage.id)
     const idx = toCol.items.findIndex(i => i.id === opp.id)
     if (idx !== -1) toCol.items.splice(idx, 1, data.data)
+    shiftPage(columnOf(origin.stageId), -1) // so "load more" neither skips nor repeats a deal
+    shiftPage(toCol, 1)
     emit('changed')
   } catch (e) {
     putBack(opp, origin.stageId)
@@ -274,7 +283,10 @@ function onQuickCreated(o: SalesOpportunity & { existing?: boolean }) {
     return
   }
   const col = columnOf(o.stage_id)
-  if (col && !col.items.some(i => i.id === o.id)) col.items.unshift(o) // newest: top of the column
+  if (col && !col.items.some(i => i.id === o.id)) {
+    col.items.unshift(o) // newest: top of the column
+    shiftPage(col, 1)
+  }
   emit('changed')
 }
 
@@ -390,7 +402,7 @@ defineExpose({ refresh: loadAll })
 
               <div class="flex min-h-24 flex-1 flex-col overflow-y-auto rounded-xl bg-muted/50">
                 <button
-                  v-if="canMoveDeals"
+                  v-if="canMoveDeals && !col.stage.requires_direcionamento"
                   type="button"
                   data-testid="quick-deal"
                   class="mx-2 mt-2 flex shrink-0 items-center justify-center gap-1 rounded-lg border border-dashed border-border py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -519,7 +531,7 @@ defineExpose({ refresh: loadAll })
       v-model:open="deleteOpen"
       :stage="deleteTarget"
       :stages="stages"
-      :open-deals="deleteTarget ? totalsOf(deleteTarget.id).count : 0"
+      :open-deals="deleteTarget && !Object.keys(filters).length ? totalsOf(deleteTarget.id).count : 0"
       @deleted="emit('reload')"
     />
 

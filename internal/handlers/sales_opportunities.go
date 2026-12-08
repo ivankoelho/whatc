@@ -42,15 +42,15 @@ import (
 // instead of the default pipeline's first one. It must be a live stage of the contact's organization
 // (errChosenStageGone otherwise, also when it is deleted before the insert locks it); a retriggered opportunity
 // keeps its own stage.
-func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceTransferID *uuid.UUID, source models.SalesOpportunityEventSource, interest string, estimatedValue *float64, assignedUserIDOverride *uuid.UUID, stageID *uuid.UUID, apply ...func(*models.SalesOpportunity)) (*models.SalesOpportunity, error) {
+func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceTransferID *uuid.UUID, source models.SalesOpportunityEventSource, interest string, estimatedValue *float64, assignedUserIDOverride *uuid.UUID, stageID *uuid.UUID, apply ...func(*models.SalesOpportunity)) (*models.SalesOpportunity, bool, error) {
 	var chosen *models.CRMStage
 	if stageID != nil {
 		var s models.CRMStage
 		if err := a.DB.Where("id = ? AND organization_id = ?", *stageID, contact.OrganizationID).First(&s).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, errChosenStageGone
+				return nil, false, errChosenStageGone
 			}
-			return nil, err
+			return nil, false, err
 		}
 		chosen = &s
 	}
@@ -66,12 +66,15 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 			Type:               models.SalesOpportunityEventRetriggered,
 			Source:             source,
 		}).Error; err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return &existing, nil
+		return &existing, true, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
+		return nil, false, err
+	}
+	if chosen != nil && chosen.RequiresDirecionamento && a.salesDirecionamentoEnabled(contact.OrganizationID) {
+		return nil, false, errChosenStageNeedsDirecionamento // moving there needs one too (ChangeSalesOpportunityStage)
 	}
 
 	assignedUserID := contact.AssignedUserID
@@ -92,7 +95,7 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 	// A new opportunity starts in the first stage of the default pipeline (CRM etapa 3). With no pipeline (never
 	// the case after the boot migration) stage_id stays nil and the DB trigger maps the enum as before.
 	if stages, err := defaultPipelineStages(a.DB, contact.OrganizationID); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
+		return nil, false, err
 	} else if len(stages) > 0 {
 		opp.StageID = &stages[0].ID
 		opp.Stage = legacyStageFor(stages, stages[0].ID)
@@ -100,7 +103,7 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 	if chosen != nil {
 		stages, err := pipelineStages(a.DB, contact.OrganizationID, chosen.PipelineID)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		opp.StageID, opp.Stage = &chosen.ID, legacyStageFor(stages, chosen.ID)
 	}
@@ -152,7 +155,7 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 			if err := a.DB.Where("organization_id = ? AND contact_id = ? AND status = ?",
 				contact.OrganizationID, contact.ID, models.SalesOpportunityStatusAberta).
 				First(&winner).Error; err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			if err := a.DB.Create(&models.SalesOpportunityEvent{
 				OrganizationID:     contact.OrganizationID,
@@ -160,14 +163,14 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 				Type:               models.SalesOpportunityEventRetriggered,
 				Source:             source,
 			}).Error; err != nil {
-				return nil, err
+				return nil, false, err
 			}
-			return &winner, nil
+			return &winner, true, nil
 		}
-		return nil, txErr
+		return nil, false, txErr
 	}
 
-	return &opp, nil
+	return &opp, false, nil
 }
 
 type createSalesOpportunityRequest struct {
@@ -182,6 +185,12 @@ type createSalesOpportunityRequest struct {
 	// opportunity opens. They are set on conversion (or by X2 reconciliation).
 }
 
+// errChosenStageGone: the stage a new opportunity was asked to start in is not a live stage of its organization.
+var errChosenStageGone = errors.New("chosen stage is not a live stage of the organization")
+
+// errChosenStageNeedsDirecionamento: the chosen stage requires a direcionamento, which a new deal does not have yet.
+var errChosenStageNeedsDirecionamento = errors.New("chosen stage requires a direcionamento")
+
 // CreateSalesOpportunity lets an agent open a funnel entry by hand from the
 // contact's panel, instead of waiting for the chatbot's create_opportunity
 // button (spec item E). Reuses createOrRetriggerSalesOpportunity so a manual
@@ -189,9 +198,6 @@ type createSalesOpportunityRequest struct {
 // rule and event log as the automatic path — if the contact already has an
 // open opportunity, this returns that one (with a "retriggered" event)
 // instead of erroring, same as the chatbot would.
-// errChosenStageGone: the stage a new opportunity was asked to start in is not a live stage of its organization.
-var errChosenStageGone = errors.New("chosen stage is not a live stage of the organization")
-
 func (a *App) CreateSalesOpportunity(r *fastglue.Request) error {
 	orgID, userID, err := a.requireAuth(r, models.ResourceSalesOpportunities, models.ActionWrite)
 	if err != nil {
@@ -228,23 +234,23 @@ func (a *App) CreateSalesOpportunity(r *fastglue.Request) error {
 		stageID = &id
 	}
 
-	opp, err := a.createOrRetriggerSalesOpportunity(contact, nil, models.SalesOpportunityEventSourceManual, req.Interest, req.EstimatedValue, &userID, stageID, func(o *models.SalesOpportunity) {
+	opp, existing, err := a.createOrRetriggerSalesOpportunity(contact, nil, models.SalesOpportunityEventSourceManual, req.Interest, req.EstimatedValue, &userID, stageID, func(o *models.SalesOpportunity) {
 		o.EstimatedQuantity = req.EstimatedQuantity
 		o.UnitOfMeasure = unit
 	})
 	if errors.Is(err, errChosenStageGone) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "stage_id must be a live stage of this organization", nil, "")
 	}
+	if errors.Is(err, errChosenStageNeedsDirecionamento) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "This stage requires a direcionamento; create the deal in an earlier stage", nil, "")
+	}
 	if err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create opportunity", nil, "")
 	}
 
 	a.DB.Preload("Contact").First(opp, "id = ?", opp.ID)
-	// existing (additive): the contact already had an open deal, returned unchanged; its newest event is the retrigger
-	// just written. The CRM board uses it to say so and open that deal instead of showing a "new" card.
-	var last models.SalesOpportunityEvent
-	existing := a.DB.Where("sales_opportunity_id = ?", opp.ID).Order("created_at DESC").First(&last).Error == nil &&
-		last.Type == models.SalesOpportunityEventRetriggered
+	// existing (additive): the contact already had an open deal, returned unchanged. The CRM board uses it to say so
+	// and open that deal instead of showing a "new" card.
 	return r.SendEnvelope(struct {
 		*models.SalesOpportunity
 		Existing bool `json:"existing"`
