@@ -1,0 +1,231 @@
+<script setup lang="ts">
+import { ref, computed, watch, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { toast } from 'vue-sonner'
+import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
+import { PageHeader, DateRangePicker } from '@/components/shared'
+import { SquareKanban, Store, UserRound, X, GitBranch } from 'lucide-vue-next'
+import { useDateRange } from '@/composables/useDateRange'
+import { crmService, salesOpportunitiesService } from '@/services/api'
+import type { CRMPipeline, SalesOpportunity, SalesScopeInfo, SalesSummary } from '@/services/api'
+import { getErrorMessage } from '@/lib/api-utils'
+import { formatCurrency } from '@/lib/currency'
+import CrmPipelineBoard from '@/components/crm/CrmPipelineBoard.vue'
+import LoseSalesOpportunityDialog from '@/components/sales/LoseSalesOpportunityDialog.vue'
+
+// CRM › Negócios: the pipeline board. The Central de Vendas (/sales/operation) keeps working on the same deals.
+const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+
+// Pipelines: the selector lists them all (one today); the chosen one lives in the URL (?pipeline=<id>).
+const pipelines = ref<CRMPipeline[]>([])
+const pipelinesFailed = ref(false)
+const pipeline = computed(() => pipelines.value.find(p => p.id === route.query.pipeline) ?? null)
+
+async function fetchPipelines() {
+  pipelinesFailed.value = false
+  try {
+    const { data } = await crmService.pipelines()
+    pipelines.value = data.data.pipelines
+  } catch {
+    pipelinesFailed.value = true
+  }
+}
+
+// An unknown or missing ?pipeline= falls back to the default (else the first) pipeline, and the URL is corrected.
+watch([pipelines, () => route.query.pipeline], () => {
+  if (!pipelines.value.length || pipeline.value) return
+  const fallback = pipelines.value.find(p => p.is_default) ?? pipelines.value[0]
+  router.replace({ query: { ...route.query, pipeline: fallback.id } })
+})
+
+function choosePipeline(id: unknown) {
+  if (typeof id === 'string') router.replace({ query: { ...route.query, pipeline: id } })
+}
+
+// Filters: the same ones as the Central (store/seller for supervisors; quick filters for everyone). The server
+// applies them identically to the cards, the column totals and the indicators.
+const scopeInfo = ref<SalesScopeInfo>({ scope: 'own', sellers: [], units: [] })
+const unitFilter = ref('all')
+const sellerFilter = ref('all')
+type QuickKey = 'has_meeting' | 'from_ad' | 'ai' | 'unassigned' | 'task_overdue'
+const QUICK_FILTERS: { key: QuickKey; labelKey: string }[] = [
+  { key: 'has_meeting', labelKey: 'sales.quickHasMeeting' },
+  { key: 'from_ad', labelKey: 'sales.quickFromAd' },
+  { key: 'ai', labelKey: 'sales.quickAI' },
+  { key: 'unassigned', labelKey: 'sales.quickUnassigned' },
+  { key: 'task_overdue', labelKey: 'sales.quickTaskOverdue' },
+]
+const quick = ref<Record<QuickKey, boolean>>({ has_meeting: false, from_ad: false, ai: false, unassigned: false, task_overdue: false })
+const filterParams = computed(() => {
+  const p: Record<string, string> = {}
+  if (sellerFilter.value !== 'all') p.assigned_user_id = sellerFilter.value
+  if (unitFilter.value !== 'all') p.unit_id = unitFilter.value
+  for (const k of QUICK_FILTERS) if (quick.value[k.key]) p[k.key] = 'true'
+  return p
+})
+const hasFilters = computed(() => unitFilter.value !== 'all' || sellerFilter.value !== 'all' || QUICK_FILTERS.some(k => quick.value[k.key]))
+function clearFilters() {
+  unitFilter.value = 'all'
+  sellerFilter.value = 'all'
+  for (const k of QUICK_FILTERS) quick.value[k.key] = false
+}
+
+// Indicators of the selected pipeline: open deals and their value are "now"; the conversion is over the period.
+const { selectedRange, customDateRange, isDatePickerOpen, dateRange, formatDateRangeDisplay, applyCustomRange: applyRangeBase } =
+  useDateRange({ storageKey: 'crm_deals' })
+const summary = ref<SalesSummary | null>(null)
+const stageTotals = computed(() => Object.fromEntries((summary.value?.stages ?? []).map(s => [s.stage_id, s])))
+
+async function fetchSummary() {
+  if (!pipeline.value) return
+  try {
+    const { from, to } = dateRange.value
+    const { data } = await salesOpportunitiesService.summary({ ...filterParams.value, from, to, pipeline_id: pipeline.value.id })
+    summary.value = data.data
+  } catch (e) {
+    toast.error(getErrorMessage(e, t('crmDeals.loadFailed')))
+  }
+}
+function applyCustomRange() {
+  applyRangeBase()
+  fetchSummary()
+}
+watch([pipeline, filterParams, selectedRange], fetchSummary)
+
+const indicators = computed(() => {
+  const s = summary.value
+  return [
+    { key: 'open', label: t('crmDeals.indicatorOpen'), value: String(s?.abertas ?? 0) },
+    { key: 'value', label: t('crmDeals.indicatorValue'), value: formatCurrency(s?.valor_prospecto ?? 0) },
+    { key: 'conversion', label: t('crmDeals.indicatorConversion'), value: `${(s?.conversion_rate ?? 0).toFixed(1)}%` },
+  ]
+})
+
+// Won/lost from the card popup: same actions as the Central.
+const boardRef = ref<InstanceType<typeof CrmPipelineBoard> | null>(null)
+function refreshAll() {
+  boardRef.value?.refresh()
+  fetchSummary()
+}
+async function handleConvert(o: SalesOpportunity) {
+  try {
+    await salesOpportunitiesService.convert(o.id)
+    toast.success(t('sales.conversionRecorded'))
+    refreshAll()
+  } catch (e) {
+    toast.error(getErrorMessage(e, t('sales.conversionFailed')))
+  }
+}
+const loseDialogOpen = ref(false)
+const loseTarget = ref<SalesOpportunity | null>(null)
+function handleLose(o: SalesOpportunity) {
+  loseTarget.value = o
+  loseDialogOpen.value = true
+}
+
+onMounted(async () => {
+  salesOpportunitiesService.scope().then(r => { scopeInfo.value = r.data.data }).catch(() => {})
+  await fetchPipelines()
+})
+</script>
+
+<template>
+  <div class="flex h-full min-h-0 min-w-0 flex-col bg-[#0a0a0b] light:bg-gray-50">
+    <PageHeader :title="$t('crmDeals.title')" :description="$t('sales.scope_' + scopeInfo.scope)" :icon="SquareKanban" icon-gradient="bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/20">
+      <template #actions>
+        <div class="flex flex-wrap items-center justify-end gap-2" role="group" :aria-label="$t('sales.filtersLabel')">
+          <Select v-if="pipelines.length" :model-value="pipeline?.id" @update:model-value="choosePipeline">
+            <SelectTrigger class="h-9 w-48 text-[13px]" :aria-label="$t('crmDeals.pipeline')" data-testid="pipeline-select">
+              <GitBranch class="mr-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem v-for="p in pipelines" :key="p.id" :value="p.id">{{ p.name }}</SelectItem>
+            </SelectContent>
+          </Select>
+          <template v-if="scopeInfo.scope !== 'own'">
+            <Select v-if="scopeInfo.units.length" v-model="unitFilter">
+              <SelectTrigger class="h-9 w-44 text-[13px]" :aria-label="$t('sales.filterStore')">
+                <Store class="mr-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{{ $t('sales.allStores') }}</SelectItem>
+                <SelectItem v-for="u in scopeInfo.units" :key="u.id" :value="u.id">{{ u.name }}</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select v-model="sellerFilter">
+              <SelectTrigger class="h-9 w-52 text-[13px]" :aria-label="$t('sales.filterSeller')">
+                <UserRound class="mr-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{{ $t('sales.allSellers') }}</SelectItem>
+                <SelectItem v-for="s in scopeInfo.sellers" :key="s.id" :value="s.id">{{ s.name }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </template>
+          <DateRangePicker
+            v-model:selected-range="selectedRange"
+            v-model:custom-date-range="customDateRange"
+            v-model:is-date-picker-open="isDatePickerOpen"
+            :format-date-range-display="formatDateRangeDisplay"
+            @apply-custom="applyCustomRange"
+          />
+        </div>
+      </template>
+    </PageHeader>
+
+    <!-- Indicators of the pipeline, and the quick filters -->
+    <div class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-3">
+      <dl class="flex flex-wrap items-baseline gap-x-6 gap-y-1" data-testid="deal-indicators">
+        <div v-for="k in indicators" :key="k.key" class="flex items-baseline gap-2">
+          <dt class="text-xs text-muted-foreground">{{ k.label }}</dt>
+          <dd class="text-base font-semibold tabular-nums text-foreground">
+            <Skeleton v-if="!summary" class="inline-block h-4 w-12 align-middle" />
+            <template v-else>{{ k.value }}</template>
+          </dd>
+        </div>
+      </dl>
+      <div class="ml-auto flex flex-wrap items-center gap-2" role="group" :aria-label="$t('sales.quickFilters')">
+        <button
+          v-for="k in QUICK_FILTERS"
+          :key="k.key"
+          type="button"
+          :aria-pressed="quick[k.key]"
+          class="rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          :class="quick[k.key] ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-muted-foreground hover:text-foreground'"
+          @click="quick[k.key] = !quick[k.key]"
+        >{{ $t(k.labelKey) }}</button>
+        <Button v-if="hasFilters" variant="ghost" size="sm" class="h-7 text-xs" @click="clearFilters">
+          <X class="mr-1 h-3 w-3" aria-hidden="true" />{{ $t('common.clear') }}
+        </Button>
+      </div>
+    </div>
+
+    <div class="min-h-0 flex-1">
+      <div v-if="pipelinesFailed" class="p-6 text-center">
+        <p class="text-sm text-muted-foreground">{{ $t('crmDeals.loadFailed') }}</p>
+        <Button variant="outline" size="sm" class="mt-2" @click="fetchPipelines">{{ $t('common.retryLoad') }}</Button>
+      </div>
+      <CrmPipelineBoard
+        v-else-if="pipeline"
+        ref="boardRef"
+        :key="pipeline.id"
+        :pipeline="pipeline"
+        :filters="filterParams"
+        :stage-totals="stageTotals"
+        @convert="handleConvert"
+        @lose="handleLose"
+        @changed="fetchSummary"
+      />
+    </div>
+
+    <LoseSalesOpportunityDialog v-model:open="loseDialogOpen" :opportunity="loseTarget" @lost="refreshAll" />
+  </div>
+</template>

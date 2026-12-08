@@ -208,6 +208,13 @@ const router = createRouter({
           meta: { permission: 'sales_opportunities' }
         },
         {
+          // CRM › Negócios: the pipeline board (CRM etapa 5). The Central de Vendas above stays until etapa 6.
+          path: 'crm/deals',
+          name: 'crm-deals',
+          component: () => import('@/views/crm/DealsView.vue'),
+          meta: { permission: 'sales_opportunities' }
+        },
+        {
           // Merged into the single sales screen; old links/bookmarks land there.
           path: 'sales/dashboard',
           redirect: '/sales/operation'

@@ -1,4 +1,13 @@
 {
+  "crmDeals": {
+    "title": "Deals",
+    "pipeline": "Pipeline",
+    "indicatorOpen": "Open deals",
+    "indicatorValue": "In negotiation",
+    "indicatorConversion": "Conversion in period",
+    "columnEmpty": "No deals",
+    "loadFailed": "Could not load the deals"
+  },
   "notifications": {
     "title": "Notifications",
     "empty": "No notifications"
@@ -274,6 +283,8 @@
     "teamChat": "Team chat",
     "crm": "Protocols",
     "salesOperation": "CRM",
+    "salesCentral": "Sales center",
+    "deals": "Deals",
     "salesDashboard": "Sales Dashboard",
     "contacts": "Contacts",
     "analytics": "Analytics",

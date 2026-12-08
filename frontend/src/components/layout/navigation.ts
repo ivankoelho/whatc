@@ -22,7 +22,8 @@ import {
   BookOpen,
   StickyNote,
   Phone,
-  MessagesSquare
+  MessagesSquare,
+  SquareKanban
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
 
@@ -98,7 +99,11 @@ export const navigationSections: NavSection[] = [
         color: 'text-teal-400 light:text-teal-600',
         // One screen for every profile (replaced the separate sales
         // dashboard): the backend scopes it to own / team / all.
-        permission: 'sales_opportunities'
+        permission: 'sales_opportunities',
+        children: [
+          { name: 'nav.salesCentral', path: '/sales/operation', icon: TrendingUp, permission: 'sales_opportunities' },
+          { name: 'nav.deals', path: '/crm/deals', icon: SquareKanban, permission: 'sales_opportunities' }
+        ]
       },
       {
         name: 'nav.knowledge',

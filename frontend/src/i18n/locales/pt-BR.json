@@ -1,4 +1,13 @@
 {
+  "crmDeals": {
+    "title": "Negócios",
+    "pipeline": "Pipeline",
+    "indicatorOpen": "Negócios abertos",
+    "indicatorValue": "Em negociação",
+    "indicatorConversion": "Conversão no período",
+    "columnEmpty": "Nenhum negócio",
+    "loadFailed": "Não foi possível carregar os negócios"
+  },
   "notifications": {
     "title": "Notificações",
     "empty": "Nenhuma notificação"
@@ -274,6 +283,8 @@
     "teamChat": "Chat interno",
     "crm": "Protocolos",
     "salesOperation": "CRM",
+    "salesCentral": "Central de Vendas",
+    "deals": "Negócios",
     "salesDashboard": "Dashboard de Vendas",
     "contacts": "Contatos",
     "analytics": "Análises",
