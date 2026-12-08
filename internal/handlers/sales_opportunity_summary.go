@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -149,7 +150,7 @@ func (a *App) GetSalesOpportunitiesSummary(r *fastglue.Request) error {
 	}
 
 	if points != nil {
-		if err := a.fillSeries(points, base, closedIn, interval, loc); err != nil {
+		if err := fillSeries(points, end, base, closedIn); err != nil {
 			return fail("series", err)
 		}
 		out["series"] = points
@@ -227,14 +228,14 @@ func parsePeriod(fromStr, toStr string, loc *time.Location) (time.Time, time.Tim
 }
 
 type seriesPoint struct {
-	Start          string  `json:"start"`
-	End            string  `json:"end"`
-	Partial        bool    `json:"partial"`
-	Opened         int64   `json:"opened"`
-	Converted      int64   `json:"converted"`
-	ConvertedValue float64 `json:"converted_value"`
-	Lost           int64   `json:"lost"`
-	bucket         string  // date_trunc of the whole day/week/month, the SQL group key
+	Start          string    `json:"start"`
+	End            string    `json:"end"`
+	Partial        bool      `json:"partial"`
+	Opened         int64     `json:"opened"`
+	Converted      int64     `json:"converted"`
+	ConvertedValue float64   `json:"converted_value"`
+	Lost           int64     `json:"lost"`
+	from           time.Time // the point's first instant (clipped), its lower bound for width_bucket
 }
 
 var seriesMaxPoints = map[string]int{"day": 92, "week": 104, "month": 36}
@@ -277,34 +278,39 @@ func seriesPoints(start, end time.Time, interval string) ([]seriesPoint, string)
 			pe, partial = end, true
 		}
 		points = append(points, seriesPoint{Start: ps.Format("2006-01-02"), End: pe.AddDate(0, 0, -1).Format("2006-01-02"),
-			Partial: partial, bucket: b.Format("2006-01-02")})
+			Partial: partial, from: ps})
 	}
 	return points, ""
 }
 
-// fillSeries counts each event on its own date, grouped in the organization's zone: opened by opened_at,
-// converted (and its estimated value) by converted_at, lost by lost_at — all inside the period.
-func (a *App) fillSeries(points []seriesPoint, base func() *gorm.DB, closedIn func(*gorm.DB, string) *gorm.DB, interval string, loc *time.Location) error {
-	at := map[string]*seriesPoint{}
-	for i := range points {
-		at[points[i].bucket] = &points[i]
+// fillSeries counts each event on its own date: opened by opened_at, converted (and its estimated value) by
+// converted_at, lost by lost_at — all inside the period. The points' local midnights are computed in Go
+// (seriesPoints), so the database groups by those exact instants and never needs to know the zone's name:
+// width_bucket(t, [p1.from, p2.from, ..., end]) is i for p_i.from <= t < p_(i+1).from (or end).
+func fillSeries(points []seriesPoint, end time.Time, base func() *gorm.DB, closedIn func(*gorm.DB, string) *gorm.DB) error {
+	// One placeholder per bound: GORM would turn a single slice argument into a "(a, b, c)" record.
+	bounds := make([]any, 0, len(points)+2)
+	for _, p := range points {
+		bounds = append(bounds, p.from)
 	}
+	bounds = append(bounds, end)
+	array := "ARRAY[" + strings.TrimSuffix(strings.Repeat("?::timestamptz,", len(bounds)), ",") + "]"
 	type row struct {
-		Bucket string
+		Bucket int
 		N      int64
 		V      float64
 	}
 	group := func(q *gorm.DB, col string, apply func(p *seriesPoint, r row)) error {
 		var rows []row
 		if err := closedIn(q, col).
-			Select("to_char(date_trunc(?, sales_opportunities."+col+" AT TIME ZONE ?), 'YYYY-MM-DD') AS bucket, COUNT(*) AS n, "+
-				"COALESCE(SUM(sales_opportunities.estimated_value), 0) AS v", interval, loc.String()).
+			Select("width_bucket(sales_opportunities."+col+", "+array+") AS bucket, COUNT(*) AS n, "+
+				"COALESCE(SUM(sales_opportunities.estimated_value), 0) AS v", bounds...).
 			Group("bucket").Scan(&rows).Error; err != nil {
 			return err
 		}
 		for _, r := range rows {
-			if p := at[r.Bucket]; p != nil {
-				apply(p, r)
+			if r.Bucket >= 1 && r.Bucket <= len(points) { // closedIn keeps events in [start, end): always true
+				apply(&points[r.Bucket-1], r)
 			}
 		}
 		return nil

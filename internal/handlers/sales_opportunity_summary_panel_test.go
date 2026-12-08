@@ -27,18 +27,21 @@ type panelFx struct {
 	loc      *time.Location
 }
 
-func newPanelFx(t *testing.T) panelFx {
+func newPanelFx(t *testing.T) panelFx { return newPanelFxIn(t, "America/Sao_Paulo") }
+
+// newPanelFxIn sets the organization's zone to tz (any name Go's time.LoadLocation accepts).
+func newPanelFxIn(t *testing.T, tz string) panelFx {
 	t.Helper()
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
-	require.NoError(t, app.DB.Exec(`UPDATE organizations SET settings = '{"timezone":"America/Sao_Paulo"}' WHERE id = ?`, org.ID).Error)
+	require.NoError(t, app.DB.Exec(`UPDATE organizations SET settings = jsonb_build_object('timezone', ?::text) WHERE id = ?`, tz, org.ID).Error)
 	role := testutil.CreateTestRoleWithKeys(t, app.DB, org.ID, "sales-manager",
 		[]string{"sales_opportunities:read", "sales_opportunities:write", "sales_opportunities:view_all"})
 	f := panelFx{app: app, orgID: org.ID, admin: testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&role.ID))}
 	require.NoError(t, app.DB.Where("organization_id = ? AND is_default", org.ID).First(&f.pipeline).Error)
 	require.NoError(t, app.DB.Where("pipeline_id = ?", f.pipeline.ID).Order("position").Find(&f.stages).Error)
 	var err error
-	f.loc, err = time.LoadLocation("America/Sao_Paulo")
+	f.loc, err = time.LoadLocation(tz)
 	require.NoError(t, err)
 	return f
 }
@@ -321,4 +324,54 @@ func TestSummaryPanel_SLAOverdueFollowsScopeAndFilters(t *testing.T) {
 	}
 	_, n := overdue(f.seller, nil)
 	assert.EqualValues(t, 1, n, "a seller counts only their own")
+}
+
+// An event exactly on a point's local midnight opens that point; the microsecond before stays in the previous one;
+// the period's own ends are kept (from 00:00 in, to+1 00:00 out). Day, week (Monday) and month alike.
+func TestSummaryPanel_SeriesPointBoundaries(t *testing.T) {
+	cases := []struct {
+		interval, from, to string
+		events             []string
+		want               []int64 // converted per point
+	}{
+		{"day", "2026-12-09", "2026-12-10",
+			[]string{"2026-12-09 00:00:00", "2026-12-09 23:59:59.999999", "2026-12-10 00:00:00", "2026-12-11 00:00:00", "2026-12-08 23:59:59.999999"},
+			[]int64{2, 1}},
+		{"week", "2026-12-03", "2026-12-16", // Thu..Wed: partial, full (Mon 7..Sun 13), partial
+			[]string{"2026-12-03 00:00:00", "2026-12-06 23:59:59.999999", "2026-12-07 00:00:00", "2026-12-13 23:59:59.999999", "2026-12-14 00:00:00", "2026-12-16 23:59:59.999999", "2026-12-17 00:00:00"},
+			[]int64{2, 2, 2}},
+		{"month", "2026-11-15", "2027-01-10",
+			[]string{"2026-11-15 00:00:00", "2026-11-30 23:59:59.999999", "2026-12-01 00:00:00", "2027-01-01 00:00:00", "2027-01-10 23:59:59.999999", "2027-01-11 00:00:00"},
+			[]int64{2, 1, 2}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.interval, func(t *testing.T) {
+			f := newPanelFx(t)
+			for _, e := range tc.events {
+				f.deal(t, converted(f.at(t, e), 1, nil))
+			}
+			code, data := f.summary(t, map[string]string{"from": tc.from, "to": tc.to, "interval": tc.interval})
+			require.Equal(t, fasthttp.StatusOK, code)
+			var got []int64
+			for _, p := range seriesOf(t, data) {
+				got = append(got, p.Converted)
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// Go accepts the zone name "Local" (the server's zone) and Postgres does not: the series must not depend on
+// Postgres knowing the organization's zone name.
+func TestSummaryPanel_SeriesWorksWithTheLocalZoneName(t *testing.T) {
+	f := newPanelFxIn(t, "Local")
+	f.deal(t, converted(f.at(t, "2026-12-10 23:30:00"), 7, nil))
+	f.deal(t, converted(f.at(t, "2026-12-11 00:00:00"), 3, nil))
+	code, data := f.summary(t, map[string]string{"from": "2026-12-10", "to": "2026-12-11", "interval": "day"})
+	require.Equal(t, fasthttp.StatusOK, code)
+	s := seriesOf(t, data)
+	require.Len(t, s, 2)
+	// converted() opens each deal an hour before: both openings (22:30 and 23:00) are on the 10th.
+	assert.Equal(t, seriesPoint{Start: "2026-12-10", End: "2026-12-10", Opened: 2, Converted: 1, ConvertedValue: 7}, s[0])
+	assert.Equal(t, seriesPoint{Start: "2026-12-11", End: "2026-12-11", Converted: 1, ConvertedValue: 3}, s[1])
 }
