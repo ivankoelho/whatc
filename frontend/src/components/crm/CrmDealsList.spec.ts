@@ -5,7 +5,7 @@ import { defineComponent, reactive } from 'vue'
 import { createI18n } from 'vue-i18n'
 import pt from '@/i18n/locales/pt-BR.json'
 
-const sales = vi.hoisted(() => ({ list: vi.fn(), delete: vi.fn() }))
+const sales = vi.hoisted(() => ({ list: vi.fn(), delete: vi.fn(), get: vi.fn() }))
 vi.mock('@/services/api', () => ({ salesOpportunitiesService: sales }))
 // A reactive route, like vue-router's: replace() swaps the whole query object.
 const state = vi.hoisted(() => ({ route: { query: {} as Record<string, string> } }))
@@ -181,5 +181,16 @@ describe('CrmDealsList', () => {
     await flushPromises()
     await w.find('[data-testid="open-deal"]').trigger('click')
     expect(w.find('[data-testid="dialog"]').text()).toBe('d3|true')
+  })
+
+  // Foco 3: a link to a converted deal opens its dialog on the Lista too, and the URL is left clean.
+  it('opens ?opportunity=<id> of a converted deal in the dialog and cleans the URL', async () => {
+    state.route = reactive({ query: { view: 'list', opportunity: 'won1' } as Record<string, string> })
+    sales.get.mockReturnValue(ok(deal('won1', { status: 'convertida', stage_id: 's2' })))
+    const w = mountIt()
+    await flushPromises()
+    expect(sales.get).toHaveBeenCalledWith('won1')
+    expect(replace).toHaveBeenCalledWith({ query: { view: 'list' } })
+    expect(w.find('[data-testid="dialog"]').text()).toBe('won1|true')
   })
 })

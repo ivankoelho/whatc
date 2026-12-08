@@ -662,7 +662,7 @@ class WebSocketService {
         duration: 10000,
         action: {
           label: t('sales.taskAlert.open'),
-          onClick: () => { router.push({ path: '/sales/operation', query: { tab: 'board', opportunity: a.sales_opportunity_id } }) },
+          onClick: () => { router.push({ path: '/crm/deals', query: { opportunity: a.sales_opportunity_id } }) },
         },
       })
     }

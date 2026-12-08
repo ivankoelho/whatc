@@ -87,7 +87,7 @@ describe('HeaderTools', () => {
     await flushPromises()
     ;(document.querySelector('[data-testid="task-alert"] button') as HTMLButtonElement).click()
     await flushPromises()
-    expect(push).toHaveBeenCalledWith({ path: '/sales/operation', query: { tab: 'board', opportunity: 'opp1' } })
+    expect(push).toHaveBeenCalledWith({ path: '/crm/deals', query: { opportunity: 'opp1' } })
     expect(tasks.markOneSeen).toHaveBeenCalledWith('t1')
     expect(tasks.markSeen).not.toHaveBeenCalled()
     expect(svc.markSeen).not.toHaveBeenCalled()

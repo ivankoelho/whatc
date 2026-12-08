@@ -10,7 +10,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { DataTable, DeleteConfirmDialog, type Column } from '@/components/shared'
 import { useAuthStore } from '@/stores/auth'
-import { useLatest } from '@/composables/useCrmDealFilters'
+import { useLatest, useOpportunityFromQuery } from '@/composables/useCrmDealFilters'
 import { salesOpportunitiesService } from '@/services/api'
 import type { CRMPipeline, SalesOpportunity } from '@/services/api'
 import { getErrorMessage } from '@/lib/api-utils'
@@ -117,6 +117,7 @@ function openDeal(o: SalesOpportunity) {
   selected.value = o
   dialogOpen.value = true
 }
+useOpportunityFromQuery(openDeal, e => toast.error(getErrorMessage(e, t('common.error'))))
 function onSaved(updated: SalesOpportunity) {
   selected.value = updated
   load()

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import axios from 'axios'
@@ -12,7 +11,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
 import { Plus, Trophy, XCircle } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
-import { useLatest } from '@/composables/useCrmDealFilters'
+import { useLatest, useOpportunityFromQuery } from '@/composables/useCrmDealFilters'
 import { crmService, salesOpportunitiesService } from '@/services/api'
 import type { CRMPipeline, CRMStage, SalesOpportunity } from '@/services/api'
 import SalesOpportunityCard from '@/components/sales/SalesOpportunityCard.vue'
@@ -322,19 +321,8 @@ function onDialogSaved(updated: SalesOpportunity) {
   replaceCard(updated)
 }
 
-// ?opportunity=<id> opens that deal's popup (same as the Central's board), then leaves the URL clean.
-const route = useRoute()
-const router = useRouter()
-watch(() => route.query.opportunity, async (id) => {
-  if (typeof id !== 'string' || !id) return
-  const { opportunity: _, ...rest } = route.query
-  router.replace({ query: rest })
-  try {
-    openCard((await salesOpportunitiesService.get(id)).data.data)
-  } catch (e) {
-    toast.error(getErrorMessage(e, t('common.error')))
-  }
-}, { immediate: true })
+// ?opportunity=<id> opens that deal's popup, then leaves the URL clean.
+useOpportunityFromQuery(openCard, e => toast.error(getErrorMessage(e, t('common.error'))))
 
 watch(() => [props.pipeline, JSON.stringify(props.filters)], loadAll, { immediate: true })
 

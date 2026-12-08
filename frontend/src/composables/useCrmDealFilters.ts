@@ -1,7 +1,26 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { salesOpportunitiesService } from '@/services/api'
-import type { SalesScopeInfo } from '@/services/api'
+import type { SalesOpportunity, SalesScopeInfo } from '@/services/api'
+
+/**
+ * ?opportunity=<id> (bell, toast and old links) opens that deal whatever its situation — open, converted or lost —
+ * and leaves the URL clean. Used by Negócios' Quadro and Lista, whichever is on screen.
+ */
+export function useOpportunityFromQuery(open: (o: SalesOpportunity) => void, onError: (e: unknown) => void) {
+  const route = useRoute()
+  const router = useRouter()
+  watch(() => route.query.opportunity, async (id) => {
+    if (typeof id !== 'string' || !id) return
+    const { opportunity: _, ...rest } = route.query
+    router.replace({ query: rest })
+    try {
+      open((await salesOpportunitiesService.get(id)).data.data)
+    } catch (e) {
+      onError(e)
+    }
+  }, { immediate: true })
+}
 
 /**
  * Drops responses that a newer call of the same key already superseded: the returned promise resolves to

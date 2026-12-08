@@ -127,6 +127,15 @@ describe('CrmPipelineBoard', () => {
     expect(w.find('[data-testid="dialog"]').text()).toBe('d9')
   })
 
+  // Foco 3: a closed deal is not on the board, but its link still opens its popup.
+  it('opens ?opportunity=<id> of a lost deal too', async () => {
+    route.query = reactive({ pipeline: 'p1', opportunity: 'lost1' })
+    sales.get.mockReturnValue(ok({ ...deal('lost1', 's2'), status: 'perdida' }))
+    const w = mountIt()
+    await flushPromises()
+    expect(w.find('[data-testid="dialog"]').text()).toBe('lost1')
+  })
+
   // Drags d1 from Potencial (s1) to `to`: what Sortable does, as vuedraggable reports it.
   async function drag(w: ReturnType<typeof mountIt>, to: 'col-s2' | 'won' | 'lost') {
     const zone = (id: string) => w.findAllComponents(Draggable).filter(z => z.attributes('data-testid') === id)

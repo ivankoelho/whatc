@@ -102,6 +102,7 @@ export const navigationSections: NavSection[] = [
         permission: 'sales_opportunities',
         children: [
           { name: 'nav.salesCentral', path: '/sales/operation', icon: TrendingUp, permission: 'sales_opportunities' },
+          { name: 'nav.crmPanel', path: '/crm/painel', icon: LayoutDashboard, permission: 'sales_opportunities' },
           { name: 'nav.deals', path: '/crm/deals', icon: SquareKanban, permission: 'sales_opportunities' }
         ]
       },
