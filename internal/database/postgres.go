@@ -470,7 +470,10 @@ func coreIndexes() []string {
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_team_members_unique ON team_members(team_id, user_id) WHERE deleted_at IS NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id)`,
 		// Custom roles indexes
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_roles_org_name ON custom_roles(organization_id, name)`,
+		// Names are unique among live roles only: deletion is soft, and the boot recreates a preset the admin
+		// deleted under its original name (SeedTeamProfilesForOrg). The old full index aborted that migration.
+		`DROP INDEX IF EXISTS idx_custom_roles_org_name`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_roles_org_name_live ON custom_roles(organization_id, name) WHERE deleted_at IS NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_custom_roles_org_system ON custom_roles(organization_id, is_system)`,
 		`CREATE INDEX IF NOT EXISTS idx_custom_roles_org_default ON custom_roles(organization_id, is_default) WHERE is_default = true`,
 		// GIN index for JSONB tag filtering

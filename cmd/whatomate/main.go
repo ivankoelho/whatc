@@ -257,6 +257,11 @@ func runServer(args []string) {
 			lo.Fatal("AI tools permissions backfill failed", "error", err)
 		}
 
+		// Same window: crm.stages / crm.pipelines are new resources (CRM pipeline, etapa 2).
+		if err := database.BackfillCRMStagePermissions(db, lo); err != nil {
+			lo.Fatal("CRM stage permissions backfill failed", "error", err)
+		}
+
 		// Same window: whatsapp_usage is a new resource; admin reads and writes, manager reads.
 		if err := database.BackfillWhatsAppUsagePermissions(db, lo); err != nil {
 			lo.Fatal("WhatsApp usage permissions backfill failed", "error", err)

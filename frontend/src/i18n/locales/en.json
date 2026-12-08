@@ -5096,6 +5096,14 @@
         "label": "Sales opportunities",
         "description": "Sales funnel and opportunity portfolio."
       },
+      "crm_stages": {
+        "label": "CRM stages",
+        "description": "Configure the stages of the sales pipeline."
+      },
+      "crm_pipelines": {
+        "label": "CRM pipelines",
+        "description": "Create and rename sales pipelines."
+      },
       "accounts": {
         "label": "WhatsApp accounts",
         "description": "WhatsApp numbers connected to Whatc."
@@ -5549,6 +5557,22 @@
       "sales_opportunities_delete": {
         "label": "Permanently delete opportunities",
         "description": "Erase an opportunity for good. Only takes effect for super admins."
+      },
+      "crm_stages_read": {
+        "label": "View CRM stages",
+        "description": "Open the sales pipeline stage configuration."
+      },
+      "crm_stages_write": {
+        "label": "Create and edit CRM stages",
+        "description": "Create, rename, recolor, reorder and configure stages (SLA and direction)."
+      },
+      "crm_stages_delete": {
+        "label": "Delete CRM stages",
+        "description": "Remove stages, moving their deals to another stage."
+      },
+      "crm_pipelines_write": {
+        "label": "Create and rename pipelines",
+        "description": "Manage CRM pipelines (multiple pipelines arrive in a later release)."
       },
       "knowledge_read": {
         "label": "Search the knowledge base",

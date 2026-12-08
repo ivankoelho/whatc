@@ -5085,6 +5085,14 @@
         "label": "Oportunidades de venda",
         "description": "Funil comercial e carteira de oportunidades."
       },
+      "crm_stages": {
+        "label": "Etapas do CRM",
+        "description": "Configure as etapas do pipeline de vendas."
+      },
+      "crm_pipelines": {
+        "label": "Pipelines do CRM",
+        "description": "Crie e renomeie pipelines de vendas."
+      },
       "accounts": {
         "label": "Contas do WhatsApp",
         "description": "Números do WhatsApp conectados ao Whatc."
@@ -5538,6 +5546,22 @@
       "sales_opportunities_delete": {
         "label": "Excluir oportunidades definitivamente",
         "description": "Apagar uma oportunidade para sempre. Só tem efeito para super administradores."
+      },
+      "crm_stages_read": {
+        "label": "Visualizar etapas do CRM",
+        "description": "Abrir a configuração das etapas do pipeline de vendas."
+      },
+      "crm_stages_write": {
+        "label": "Criar e editar etapas do CRM",
+        "description": "Criar, renomear, recolorir, reordenar e configurar etapas (SLA e direcionamento)."
+      },
+      "crm_stages_delete": {
+        "label": "Excluir etapas do CRM",
+        "description": "Remover etapas, transferindo os negócios para outra etapa."
+      },
+      "crm_pipelines_write": {
+        "label": "Criar e renomear pipelines",
+        "description": "Gerenciar os pipelines do CRM (vários pipelines chegam numa próxima entrega)."
       },
       "knowledge_read": {
         "label": "Consultar a base de conhecimento",

@@ -60,6 +60,21 @@ permissões das ocorrências rotulado "Protocolos" (só o rótulo; chave `crm` e
 - Perfis semeados Gerente comercial / Vendedor / Consulta conforme §4.0.
 - Testes: matriz dos 4 perfis × (ler etapas, gerir etapas, mover negócio).
 
+Implementação (2026-12-08, branch `feature/crm-etapa2-permissoes` sobre `feature/crm-pipeline`):
+- Recursos `crm.stages` (read/write/delete) e `crm.pipelines` (write, reservado), grupo "sales".
+- Papéis de sistema: admin tudo; manager `crm.stages` r/w/d; agent `crm.stages:read`.
+- Presets: Vendas (vendedor) e os dois supervisores ganham `crm.stages:read`; novos presets
+  **Gerente comercial** (`gerente_comercial`: negócios completos + `crm.stages` r/w/d, sem Protocolos) e
+  **Consulta comercial** (`consulta_comercial`: `sales_opportunities` read + view_all, `crm.stages:read`).
+  SAC, Logística e Jurídico não recebem `crm.*`; a base de agente dos presets remove `crm.*`.
+- Backfill `BackfillCRMStagePermissions` (boot, aditivo, uma vez por organização):
+  read ← `sales_opportunities:read`; write/delete ← `sales_opportunities:read` E `settings.general:write`
+  (gestor e admin; supervisores não); `crm.pipelines:write` ← só o admin de sistema. A guarda "organização
+  já migrada" olha **só as funções de sistema** (admin, manager, agent): o boot recria antes do backfill os
+  presets que faltam, já com `crm.*`, e contá-los pularia a organização inteira (revisão R5, 2026-12-08).
+- Ler etapas pela API (etapa 4) exigirá `sales_opportunities:read`; `crm.stages:read` governa a tela de
+  configuração, como em `occurrences.stages`.
+
 ## Etapa 3 — Escrita dual em vendas (compatibilidade)
 - `ChangeSalesOpportunityStage` aceita `stage_id` ou `stage`; grava **os dois** campos (enum via
   `legacy_key`; etapas sem `legacy_key` gravam o enum do vizinho legado mais próximo à esquerda,
