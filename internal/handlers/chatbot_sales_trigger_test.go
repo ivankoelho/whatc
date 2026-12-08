@@ -43,6 +43,11 @@ func TestExecChatButtons_CreateOpportunityFlagOpensOpportunity(t *testing.T) {
 	var opp models.SalesOpportunity
 	require.NoError(t, app.DB.Where("contact_id = ?", contact.ID).First(&opp).Error)
 	assert.Equal(t, models.SalesOpportunityStagePotencial, opp.Stage)
+	// CRM etapa 1: the chatbot path also gets its stage_id from the trigger.
+	var first models.CRMStage
+	require.NoError(t, app.DB.Where("organization_id = ? AND position = 0", org.ID).First(&first).Error)
+	require.NotNil(t, opp.StageID)
+	assert.Equal(t, first.ID, *opp.StageID)
 }
 
 // TestExecChatButtons_CreateOpportunityStillFiresWhenTeamIDInvalid verifies

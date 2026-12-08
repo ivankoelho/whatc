@@ -1,0 +1,113 @@
+# Plano — CRM pipeline de negócios (spec rev 2)
+
+Spec: `docs/superpowers/specs/2026-12-07-crm-pipeline-etapas.md`
+Branch base: `feature/crm-pipeline` (de `origin/development` 2e680fdf). Cada etapa = 1 PR pequeno para
+`development`, com testes próprios, e a suíte de vendas existente verde em todas.
+
+Pré-requisito: `feature/crm-permissao` (9eedda30, hoje só no `development` local) chega ao
+`origin/development`; rebasear esta branch sobre ela antes da etapa 2.
+
+## Etapa 1 — Modelo e migração (sem mudança de comportamento)
+- `internal/models/crm_pipeline.go`: `CRMPipeline`, `CRMStage` (§3).
+- `sales_opportunities.stage_id` (nullable) + `sales_opportunity_events.from/to_stage_id` e `*_stage_name`.
+- Migração idempotente em `database/postgres.go` (§3.1) + seed do pipeline na criação de org.
+- Testes: backfill das 3 etapas; rodar 2x; org sem oportunidades; flag de direcionamento/SLA copiada.
+- Pronto quando: nenhuma oportunidade com `stage_id` nulo nos dados de teste e handlers intocados.
+
+Implementação (feita): `models/crm_pipeline.go`, `database/crm_pipeline.go` (`EnsureCRMPipelines`
+no boot, `SeedCRMPipelineForOrg` na criação de org). Desvio do spec §3.1: "Direcionada" recebe sempre
+`requires_direcionamento = true` e `sla_days = 7`; os interruptores da org continuam decidindo se as
+regras rodam (copiar o valor do interruptor criaria um retrato que envelhece). Como os handlers ainda
+gravam só o enum, dois triggers mantêm `stage_id` e o snapshot dos eventos em dia; ficam inertes
+quando a etapa 3 gravar `stage_id` direto, e saem junto com o enum.
+
+Rollback da etapa 1 (dados de negócio intactos; só remove o que a etapa criou):
+
+```sql
+BEGIN;
+DROP TRIGGER IF EXISTS trg_crm_sync_opportunity_stage ON sales_opportunities;
+DROP TRIGGER IF EXISTS trg_crm_sync_event_stage ON sales_opportunity_events;
+DROP FUNCTION IF EXISTS crm_sync_opportunity_stage();
+DROP FUNCTION IF EXISTS crm_sync_event_stage();
+DROP FUNCTION IF EXISTS crm_legacy_stage_id(uuid, text);
+ALTER TABLE sales_opportunities DROP CONSTRAINT IF EXISTS fk_sales_opp_crm_stage_org;
+ALTER TABLE sales_opportunities DROP CONSTRAINT IF EXISTS fk_sales_opp_crm_stage;
+ALTER TABLE sales_opportunities DROP COLUMN IF EXISTS stage_id;
+ALTER TABLE sales_opportunity_events
+  DROP COLUMN IF EXISTS from_stage_id, DROP COLUMN IF EXISTS to_stage_id,
+  DROP COLUMN IF EXISTS from_stage_name, DROP COLUMN IF EXISTS to_stage_name;
+DROP TABLE IF EXISTS crm_stages;
+DROP TABLE IF EXISTS crm_pipelines;
+COMMIT;
+```
+Rodar o rollback só junto com o binário anterior: o binário desta etapa recria tudo no próximo boot.
+
+Revisão da etapa 1 (2026-12-07): removida a FK `fk_crm_stages_pipeline`, que duplicava a
+`fk_crm_pipelines_stages` do GORM (o boot a apaga onde já existia). `testutil.CreateTestOrganization`
+semeia o pipeline, então todo teste de handler roda com os triggers ativos;
+`internal/handlers/crm_stage_sync_test.go` e o teste do gatilho do chatbot verificam `stage_id` pelos
+handlers reais.
+
+Revisão 2 da etapa 1 (2026-12-08, aprovada): R1 FK composta `fk_sales_opp_crm_stage_org`
+(organization_id, stage_id) -> crm_stages (organization_id, id), com verificação prévia que aborta a
+migração se algum dado já cruzar organizações; R3 pipeline semeado "Vendas"; R4 nome de etapa único
+por pipeline sem diferenciar maiúsculas (`lower(name)`); R2 ações read/write/delete no spec; grupo de
+permissões das ocorrências rotulado "Protocolos" (só o rótulo; chave `crm` e permissões intactas).
+
+## Etapa 2 — Permissões
+- `crm.stages` (read/write/delete) e `crm.pipelines` (write, reservado) no `permission_catalog.go`, grupo "sales".
+- Backfill: perfis com acesso a gestão de vendas ganham `crm.stages` read/write/delete; os demais, read.
+- Perfis semeados Gerente comercial / Vendedor / Consulta conforme §4.0.
+- Testes: matriz dos 4 perfis × (ler etapas, gerir etapas, mover negócio).
+
+## Etapa 3 — Escrita dual em vendas (compatibilidade)
+- `ChangeSalesOpportunityStage` aceita `stage_id` ou `stage`; grava **os dois** campos (enum via
+  `legacy_key`; etapas sem `legacy_key` gravam o enum do vizinho legado mais próximo à esquerda,
+  só para manter telas antigas legíveis).
+- Criação manual e chatbot usam a primeira etapa do pipeline padrão.
+- Eventos gravam ids + snapshot de nome.
+- Listagem: filtro `stage_id`; `stage` legado intacto. Resposta ganha `stage_id` (aditivo).
+- Regras §4.3 lidas da etapa (`requires_direcionamento`, `sla_days`) em `sales_opportunities.go`,
+  `sla_processor.go`, `widgets.go`.
+- Testes: regressão §1.1 completa (chatbot, X-Process, NF/pedido, perda, SLA, filtro legado).
+- **Obrigatório no mesmo PR (revisão da etapa 1):** a gravação dupla e a troca das regras de SLA e
+  direcionamento para as propriedades da etapa entram juntas. Separadas, uma etapa personalizada
+  depois de "Direcionada" receberia o enum `direcionada` e o processador de SLA antigo aplicaria a ela
+  a regra de 7 dias.
+- **Regra de vigência:** SLA vale quando o interruptor da org (`SLA.SalesOpportunityEnabled`) está
+  ligado **e** a etapa tem `sla_days`; direcionamento é exigido quando
+  `sales_direcionamento_enabled` está ligado **e** a etapa tem `requires_direcionamento`. O interruptor
+  diz se a regra existe; a etapa diz onde e com quantos dias. Textos dos widgets ficam genéricos.
+
+## Etapa 4 — API de etapas
+- `internal/handlers/crm_stages.go`: GET pipelines, POST/PUT/DELETE etapa, PUT ordem (§4.1, §4.4).
+- Auditoria com `audit.LogAuditTx` na mesma transação.
+- **Exclusão de etapa com `legacy_key` (revisão da etapa 1):** a chave passa para a etapa de destino na
+  mesma transação, para que todo valor do enum continue tendo etapa. Sem isso, o trigger deixaria
+  `stage_id` desatualizado quando algum código gravasse só o enum.
+- **Concorrência na exclusão:** `SELECT ... FOR UPDATE` na etapa excluída e na de destino antes de
+  transferir os negócios e marcar `deleted_at`, tudo na mesma transação; um negócio que entre na etapa
+  durante a exclusão espera a trava e é transferido ou recusado, nunca fica numa etapa excluída.
+- Testes: isolamento por org, 403 por perfil, 409 na exclusão sem destino e da última etapa,
+  ordem inválida → 400, transferência não reinicia `stage_changed_at`, uma linha de auditoria por ação.
+
+## Etapa 5 — Tela Negócios
+- `api.ts`: tipos `CRMPipeline`, `CRMStage`; cliente dos endpoints.
+- `CrmPipelineBoard.vue` + `views/crm/DealsView.vue`, rota `/crm/deals`, menu CRM › Negócios.
+- Barra com seletor de pipeline (via URL), faixa de indicadores, colunas em seta, "+ Negócio rápido",
+  "+" entre colunas, edição inline, popover de etapa, reordenar, arrastar cartões, zonas Ganho/Perdido
+  que abrem os diálogos atuais. Controles de etapa ocultos sem `crm.stages` write (excluir: delete).
+- **Aviso de configuração (revisão da etapa 1):** quando o interruptor de SLA (ou de direcionamento)
+  da organização estiver desligado, o popover da etapa mostra o campo com o aviso "SLA desativado nas
+  configurações da organização", em vez de sugerir que a regra está ativa.
+- Endpoint de indicadores (abertos, valor, conversão) por pipeline.
+- i18n pt-BR/en. Spec do board (criar inline, renomear, mover com rollback, sem permissão).
+- Central de Vendas continua no menu.
+
+## Etapa 6 — Homologação
+- Ambiente de treino (Contabo) com cópia de dados reais anonimizada: roteiro cobrindo §1.1 e §6.
+- Só após aprovação: PR que tira a Central de Vendas do menu (rota fica redirecionando para `/crm/deals`).
+- Remoção do enum `stage` fica para entrega posterior, depois de um ciclo em produção.
+
+## Fora deste plano
+Vários pipelines, túneis, origem do lead, visões Lista/Atividades/Calendário, relatórios do §7 do spec.
