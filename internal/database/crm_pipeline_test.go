@@ -28,6 +28,15 @@ func crmOpp(t *testing.T, db *gorm.DB, orgID uuid.UUID, stage models.SalesOpport
 	return opp
 }
 
+// asPreRelease puts orgs back in the shape they had before etapa 1: no pipeline, no stage_id.
+func asPreRelease(t *testing.T, db *gorm.DB, orgIDs ...uuid.UUID) {
+	t.Helper()
+	require.NoError(t, db.Exec(`UPDATE sales_opportunities SET stage_id = NULL WHERE organization_id IN ?`, orgIDs).Error)
+	require.NoError(t, db.Exec(`UPDATE sales_opportunity_events SET from_stage_id = NULL, to_stage_id = NULL, from_stage_name = NULL, to_stage_name = NULL WHERE organization_id IN ?`, orgIDs).Error)
+	require.NoError(t, db.Exec(`DELETE FROM crm_stages WHERE organization_id IN ?`, orgIDs).Error)
+	require.NoError(t, db.Exec(`DELETE FROM crm_pipelines WHERE organization_id IN ?`, orgIDs).Error)
+}
+
 func crmStages(t *testing.T, db *gorm.DB, orgID uuid.UUID) []models.CRMStage {
 	t.Helper()
 	var s []models.CRMStage
@@ -44,7 +53,6 @@ func TestEnsureCRMPipelines_BackfillsExistingDataAndIsIdempotent(t *testing.T) {
 	org := testutil.CreateTestOrganization(t, db)
 	empty := testutil.CreateTestOrganization(t, db)
 
-	// Simulate pre-release rows: no pipeline exists, so the trigger leaves stage_id NULL.
 	opps := map[models.SalesOpportunityStage]*models.SalesOpportunity{
 		models.SalesOpportunityStagePotencial:      crmOpp(t, db, org.ID, models.SalesOpportunityStagePotencial, models.SalesOpportunityStatusAberta),
 		models.SalesOpportunityStageAbrirOrcamento: crmOpp(t, db, org.ID, models.SalesOpportunityStageAbrirOrcamento, models.SalesOpportunityStatusPerdida),
@@ -54,6 +62,7 @@ func TestEnsureCRMPipelines_BackfillsExistingDataAndIsIdempotent(t *testing.T) {
 	ev := &models.SalesOpportunityEvent{OrganizationID: org.ID, SalesOpportunityID: opps[to].ID,
 		Type: models.SalesOpportunityEventStageChanged, FromStage: &from, ToStage: &to, Source: "manual"}
 	require.NoError(t, db.Create(ev).Error)
+	asPreRelease(t, db, org.ID, empty.ID)
 
 	var before []models.SalesOpportunity
 	require.NoError(t, db.Where("organization_id = ?", org.ID).Order("id").Find(&before).Error)
@@ -107,9 +116,8 @@ func TestEnsureCRMPipelines_BackfillsExistingDataAndIsIdempotent(t *testing.T) {
 func TestCRMStageTriggers_FollowTheLegacyEnum(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	cleanAll(t, db)
-	org := testutil.CreateTestOrganization(t, db)
-	require.NoError(t, database.SeedCRMPipelineForOrg(db, org.ID))
-	require.NoError(t, database.SeedCRMPipelineForOrg(db, org.ID), "seeding twice is a no-op")
+	org := testutil.CreateTestOrganization(t, db) // seeds the pipeline
+	require.NoError(t, database.SeedCRMPipelineForOrg(db, org.ID), "seeding again is a no-op")
 	stages := crmStages(t, db, org.ID)
 	require.Len(t, stages, 3)
 
@@ -149,6 +157,7 @@ func TestEnsureCRMPipelines_AbortsWhenAnOpportunityCannotBePlaced(t *testing.T) 
 	org := testutil.CreateTestOrganization(t, db)
 	opp := crmOpp(t, db, org.ID, models.SalesOpportunityStagePotencial, models.SalesOpportunityStatusAberta)
 	require.NoError(t, db.Exec(`UPDATE sales_opportunities SET stage = 'desconhecida' WHERE id = ?`, opp.ID).Error)
+	asPreRelease(t, db, org.ID)
 
 	err := database.EnsureCRMPipelines(db)
 	require.Error(t, err)

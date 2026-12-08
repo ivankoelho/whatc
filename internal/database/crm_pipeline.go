@@ -19,10 +19,10 @@ func crmPipelineSchema() []string {
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_pipeline_org_default ON crm_pipelines (organization_id) WHERE is_default AND deleted_at IS NULL`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_stage_pipeline_name ON crm_stages (pipeline_id, name) WHERE deleted_at IS NULL`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_stage_pipeline_legacy ON crm_stages (pipeline_id, legacy_key) WHERE legacy_key IS NOT NULL AND deleted_at IS NULL`,
+		// crm_stages.pipeline_id -> crm_pipelines is GORM's fk_crm_pipelines_stages (CRMPipeline.Stages).
+		// fk_crm_stages_pipeline duplicated it in the first cut of etapa 1; drop it where it was created.
+		`ALTER TABLE crm_stages DROP CONSTRAINT IF EXISTS fk_crm_stages_pipeline`,
 		`DO $$ BEGIN
-			IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_crm_stages_pipeline') THEN
-				ALTER TABLE crm_stages ADD CONSTRAINT fk_crm_stages_pipeline FOREIGN KEY (pipeline_id) REFERENCES crm_pipelines(id);
-			END IF;
 			IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_sales_opp_crm_stage') THEN
 				ALTER TABLE sales_opportunities ADD CONSTRAINT fk_sales_opp_crm_stage FOREIGN KEY (stage_id) REFERENCES crm_stages(id);
 			END IF;

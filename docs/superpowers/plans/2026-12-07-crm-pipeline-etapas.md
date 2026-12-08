@@ -41,6 +41,12 @@ COMMIT;
 ```
 Rodar o rollback só junto com o binário anterior: o binário desta etapa recria tudo no próximo boot.
 
+Revisão da etapa 1 (2026-12-07): removida a FK `fk_crm_stages_pipeline`, que duplicava a
+`fk_crm_pipelines_stages` do GORM (o boot a apaga onde já existia). `testutil.CreateTestOrganization`
+semeia o pipeline, então todo teste de handler roda com os triggers ativos;
+`internal/handlers/crm_stage_sync_test.go` e o teste do gatilho do chatbot verificam `stage_id` pelos
+handlers reais.
+
 ## Etapa 2 — Permissões
 - `crm.stages` (read/manage) e `crm.pipelines` (manage) no `permission_catalog.go`, grupo "sales".
 - Backfill: perfis com acesso a gestão de vendas ganham `crm.stages` manage; os demais, read.
@@ -57,10 +63,24 @@ Rodar o rollback só junto com o binário anterior: o binário desta etapa recri
 - Regras §4.3 lidas da etapa (`requires_direcionamento`, `sla_days`) em `sales_opportunities.go`,
   `sla_processor.go`, `widgets.go`.
 - Testes: regressão §1.1 completa (chatbot, X-Process, NF/pedido, perda, SLA, filtro legado).
+- **Obrigatório no mesmo PR (revisão da etapa 1):** a gravação dupla e a troca das regras de SLA e
+  direcionamento para as propriedades da etapa entram juntas. Separadas, uma etapa personalizada
+  depois de "Direcionada" receberia o enum `direcionada` e o processador de SLA antigo aplicaria a ela
+  a regra de 7 dias.
+- **Regra de vigência:** SLA vale quando o interruptor da org (`SLA.SalesOpportunityEnabled`) está
+  ligado **e** a etapa tem `sla_days`; direcionamento é exigido quando
+  `sales_direcionamento_enabled` está ligado **e** a etapa tem `requires_direcionamento`. O interruptor
+  diz se a regra existe; a etapa diz onde e com quantos dias. Textos dos widgets ficam genéricos.
 
 ## Etapa 4 — API de etapas
 - `internal/handlers/crm_stages.go`: GET pipelines, POST/PUT/DELETE etapa, PUT ordem (§4.1, §4.4).
 - Auditoria com `audit.LogAuditTx` na mesma transação.
+- **Exclusão de etapa com `legacy_key` (revisão da etapa 1):** a chave passa para a etapa de destino na
+  mesma transação, para que todo valor do enum continue tendo etapa. Sem isso, o trigger deixaria
+  `stage_id` desatualizado quando algum código gravasse só o enum.
+- **Concorrência na exclusão:** `SELECT ... FOR UPDATE` na etapa excluída e na de destino antes de
+  transferir os negócios e marcar `deleted_at`, tudo na mesma transação; um negócio que entre na etapa
+  durante a exclusão espera a trava e é transferido ou recusado, nunca fica numa etapa excluída.
 - Testes: isolamento por org, 403 por perfil, 409 na exclusão sem destino e da última etapa,
   ordem inválida → 400, transferência não reinicia `stage_changed_at`, uma linha de auditoria por ação.
 
@@ -70,6 +90,9 @@ Rodar o rollback só junto com o binário anterior: o binário desta etapa recri
 - Barra com seletor de pipeline (via URL), faixa de indicadores, colunas em seta, "+ Negócio rápido",
   "+" entre colunas, edição inline, popover de etapa, reordenar, arrastar cartões, zonas Ganho/Perdido
   que abrem os diálogos atuais. Controles de etapa ocultos sem `crm.stages` manage.
+- **Aviso de configuração (revisão da etapa 1):** quando o interruptor de SLA (ou de direcionamento)
+  da organização estiver desligado, o popover da etapa mostra o campo com o aviso "SLA desativado nas
+  configurações da organização", em vez de sugerir que a regra está ativa.
 - Endpoint de indicadores (abertos, valor, conversão) por pipeline.
 - i18n pt-BR/en. Spec do board (criar inline, renomear, mover com rollback, sem permissão).
 - Central de Vendas continua no menu.
