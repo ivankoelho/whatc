@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { salesOpportunitiesService, salesFeaturesService } from '@/services/api'
 import type { SalesOpportunity, SalesOpportunityEvent, SalesDirecionamento } from '@/services/api'
-import { SALES_UNITS, parseDecimalInput } from '@/lib/salesUnits'
+import { SALES_UNITS, parseDecimalInput, unitAbbr } from '@/lib/salesUnits'
 import { formatMoneyInput } from '@/lib/currency'
 import { getErrorMessage } from '@/lib/api-utils'
 import { getInitials, getAvatarGradient, formatDate } from '@/lib/utils'
@@ -295,7 +295,7 @@ function resolve(kind: 'convert' | 'lose') {
               <SelectTrigger data-testid="dialog-unit"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem :value="NONE">{{ $t('sales.unitNone') }}</SelectItem>
-                <SelectItem v-for="u in SALES_UNITS" :key="u" :value="u">{{ $t('sales.units.' + u) }}</SelectItem>
+                <SelectItem v-for="u in SALES_UNITS" :key="u" :value="u"><span class="font-medium">{{ unitAbbr(u) }}</span><template #description>{{ $t('sales.units.' + u) }}</template></SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -307,7 +307,7 @@ function resolve(kind: 'convert' | 'lose') {
             <p v-if="opportunity.conversion_source === 'xprocess'" class="text-[11px] text-muted-foreground">{{ $t('sales.realizedValueX2Note') }}</p>
           </div>
           <div class="space-y-1.5">
-            <Label>{{ $t('sales.realizedQuantity') }}<span v-if="opportunity.unit_of_measure"> ({{ opportunity.unit_of_measure }})</span></Label>
+            <Label>{{ $t('sales.realizedQuantity') }}<span v-if="opportunity.unit_of_measure"> ({{ unitAbbr(opportunity.unit_of_measure) }})</span></Label>
             <Input v-model="realizedQuantity" data-testid="dialog-realized-quantity" type="text" inputmode="decimal" placeholder="0" />
           </div>
           <div class="space-y-1.5">
