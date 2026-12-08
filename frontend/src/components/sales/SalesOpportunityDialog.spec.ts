@@ -111,6 +111,15 @@ describe('SalesOpportunityDialog', () => {
     expect(svc.updateDetails).toHaveBeenCalledWith('s1', { realized_value: 650 })
   })
 
+  it('saves the NF and order number of a converted sale', async () => {
+    const w = mountIt(base({ status: 'convertida', order_number: 'PV-1' }))
+    await openIt(w)
+    await w.find('[data-testid="dialog-invoice-number"]').setValue(' 000123 ')
+    await w.find('[data-testid="dialog-save"]').trigger('click')
+    await flushPromises()
+    expect(svc.updateDetails).toHaveBeenCalledWith('s1', { invoice_number: '000123' })
+  })
+
   it('offers convert and lose only for an open opportunity in direcionada, and hands them to the board', async () => {
     let w = mountIt(base())
     await openIt(w)
