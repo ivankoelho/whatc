@@ -160,7 +160,9 @@ ORIGIN_URL=$(git remote get-url origin 2>/dev/null || true)
     || fail "Remote origin e '$ORIGIN_URL'. Producao exige '$EXPECTED_ORIGIN_URL'."
 
 # Antes do backup: falha cedo, sem dump e sem mudar nada.
-git fetch origin "$PROD_BRANCH" \
+# Refspec explicito: atualiza refs/remotes/origin/main mesmo se o remote.origin.fetch do clone nao a cobrir
+# (so com o nome da branch, o fetch pode gravar apenas FETCH_HEAD e deixar origin/main desatualizada).
+git fetch origin "+refs/heads/$PROD_BRANCH:refs/remotes/origin/$PROD_BRANCH" \
     || fail "Falha ao buscar origin/$PROD_BRANCH."
 
 # A main local nao pode ter commits que a main do GitHub nao tem: seria codigo que nao passou
