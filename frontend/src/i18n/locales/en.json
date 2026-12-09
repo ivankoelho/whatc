@@ -29,6 +29,25 @@
     "openDeals": "Open deals"
   },
   "crmDeals": {
+    "errors": {
+      "nameRequired": "Enter the stage name",
+      "nameTooLong": "The stage name can have at most 100 characters",
+      "colorInvalid": "Invalid colour: use the #RRGGBB format",
+      "slaInvalid": "The SLA must be between 1 and 365 days",
+      "direcionamentoInvalid": "“Requires direcionamento” must be yes or no",
+      "nothingToUpdate": "Nothing to save: no stage field was sent",
+      "nameTaken": "A stage with this name already exists in this pipeline",
+      "orderIncomplete": "The new order must have every stage of the pipeline; reload and try again",
+      "destinationInvalid": "Choose another stage of this pipeline as the destination",
+      "lastStage": "The last stage of a pipeline cannot be deleted",
+      "stageHasDeals": "The stage has deals: choose where to move them",
+      "stageHasDealsCount": "The stage has {count} deal(s): choose where to move them",
+      "destinationLegacyTaken": "The destination already stands for another default stage; choose another destination",
+      "legacyNeedsHeir": "This stage stands for a default stage; choose the stage that will take its place",
+      "stageNotFound": "Stage not found; reload the board",
+      "invalidStage": "Invalid destination stage",
+      "notOpen": "Only open deals can change stage"
+    },
     "title": "Deals",
     "pipeline": "Pipeline",
     "indicatorOpen": "Open deals",

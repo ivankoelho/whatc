@@ -57,13 +57,27 @@ describe('DeleteCrmStageDialog', () => {
     expect(crm.deleteStage).toHaveBeenCalledWith('s2', undefined)
   })
 
-  it("the API's 409 is shown and the dialog stays open", async () => {
+  it("the API's 409 is shown translated (M5) and the dialog stays open", async () => {
     crm.deleteStage.mockRejectedValue({ isAxiosError: true, response: { status: 409, data: { message: 'The last stage of a pipeline cannot be deleted' } } })
     const w = mountIt(st('s2'), 0)
     await w.find('[data-testid="delete-confirm"]').trigger('click')
     await flushPromises()
-    expect(w.find('[data-testid="delete-error"]').text()).toBe('The last stage of a pipeline cannot be deleted')
+    expect(w.find('[data-testid="delete-error"]').text()).toBe(pt.crmDeals.errors.lastStage)
     expect(w.emitted('update:open')).toBeUndefined()
     expect(w.emitted('deleted')).toBeUndefined()
+  })
+
+  it('the "stage has deals" 409 keeps the count the server sends; an unknown 409 shows as it came', async () => {
+    crm.deleteStage.mockRejectedValue({ isAxiosError: true, response: { status: 409, data: { message: 'The stage has deals; choose a stage to move them to (move_to_stage_id)', data: { deals: 4 } } } })
+    let w = mountIt(st('s2'), 0)
+    await w.find('[data-testid="delete-confirm"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="delete-error"]').text()).toContain('4')
+    expect(w.find('[data-testid="delete-error"]').text()).not.toContain('move_to_stage_id')
+    crm.deleteStage.mockRejectedValue({ isAxiosError: true, response: { status: 409, data: { message: 'a new rule' } } })
+    w = mountIt(st('s2'), 0)
+    await w.find('[data-testid="delete-confirm"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="delete-error"]').text()).toBe('a new rule')
   })
 })

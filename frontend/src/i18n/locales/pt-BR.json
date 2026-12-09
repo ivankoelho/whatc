@@ -29,6 +29,25 @@
     "openDeals": "Negócios em aberto"
   },
   "crmDeals": {
+    "errors": {
+      "nameRequired": "Informe o nome da etapa",
+      "nameTooLong": "O nome da etapa pode ter no máximo 100 caracteres",
+      "colorInvalid": "Cor inválida: use o formato #RRGGBB",
+      "slaInvalid": "O SLA deve ser de 1 a 365 dias",
+      "direcionamentoInvalid": "“Exige direcionamento” deve ser sim ou não",
+      "nothingToUpdate": "Nada para salvar: nenhum campo da etapa foi enviado",
+      "nameTaken": "Já existe uma etapa com esse nome neste pipeline",
+      "orderIncomplete": "A nova ordem precisa ter todas as etapas do pipeline; recarregue e tente de novo",
+      "destinationInvalid": "Escolha outra etapa deste pipeline como destino",
+      "lastStage": "A última etapa do pipeline não pode ser excluída",
+      "stageHasDeals": "A etapa tem negócios: escolha para qual etapa movê-los",
+      "stageHasDealsCount": "A etapa tem {count} negócio(s): escolha para qual etapa movê-los",
+      "destinationLegacyTaken": "A etapa de destino já representa outra etapa padrão; escolha outro destino",
+      "legacyNeedsHeir": "Esta etapa representa uma etapa padrão; escolha a etapa que vai substituí-la",
+      "stageNotFound": "Etapa não encontrada; recarregue o quadro",
+      "invalidStage": "Etapa de destino inválida",
+      "notOpen": "Só negócios abertos mudam de etapa"
+    },
     "title": "Negócios",
     "pipeline": "Pipeline",
     "indicatorOpen": "Negócios abertos",

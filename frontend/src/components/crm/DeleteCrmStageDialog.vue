@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { getErrorMessage } from '@/lib/api-utils'
+import { crmErrorMessage } from '@/lib/crmErrors'
 import { crmService } from '@/services/api'
 import type { CRMStage } from '@/services/api'
 
@@ -39,7 +39,7 @@ async function confirm() {
     emit('update:open', false)
     emit('deleted')
   } catch (e) {
-    error.value = getErrorMessage(e, t('crmDeals.stageDeleteFailed'))
+    error.value = crmErrorMessage(e, t('crmDeals.stageDeleteFailed'), t)
   } finally {
     deleting.value = false
   }

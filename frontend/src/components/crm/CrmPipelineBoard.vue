@@ -5,6 +5,7 @@ import { toast } from 'vue-sonner'
 import axios from 'axios'
 import draggable from 'vuedraggable'
 import { getErrorMessage } from '@/lib/api-utils'
+import { crmErrorMessage } from '@/lib/crmErrors'
 import { formatCurrency } from '@/lib/currency'
 import { byOpenedAtDesc, cardOrder, placePreview } from '@/lib/board-order'
 import { Spinner } from '@/components/ui/spinner'
@@ -178,7 +179,7 @@ async function onColumnChange(toCol: Column, evt: { added?: { element: SalesOppo
       toast.error(t('sales.direcionamentoRequired'))
       openCard(opp)
     } else {
-      toast.error(getErrorMessage(e, t('sales.stageChangeFailed')))
+      toast.error(crmErrorMessage(e, t('sales.stageChangeFailed'), t))
       if (status === 400 || status === 404) emit('reload') // the stage is gone or moved: the board is stale
     }
   } finally {
@@ -219,7 +220,7 @@ async function saveRename(stage: CRMStage) {
     await crmService.updateStage(stage.id, { name }) // only the name: another admin's SLA or colour stays (M3)
     emit('reload')
   } catch (e) {
-    toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))
+    toast.error(crmErrorMessage(e, t('crmDeals.stageSaveFailed'), t))
   }
 }
 
@@ -242,7 +243,7 @@ async function saveAdd() {
     })
     emit('reload')
   } catch (e) {
-    toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))
+    toast.error(crmErrorMessage(e, t('crmDeals.stageSaveFailed'), t))
   }
 }
 
@@ -254,7 +255,7 @@ async function onColumnsChange(evt: { moved?: unknown }) {
     emit('reload')
   } catch (e) {
     columns.value.sort((a, b) => a.stage.position - b.stage.position)
-    toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))
+    toast.error(crmErrorMessage(e, t('crmDeals.stageSaveFailed'), t))
   }
 }
 
@@ -280,17 +281,28 @@ function onContactPicked(contactId: string) {
   quickContactId.value = contactId
   createOpen.value = true
 }
-function onQuickCreated(o: SalesOpportunity & { existing?: boolean }) {
+async function onQuickCreated(o: SalesOpportunity & { existing?: boolean }) {
   if (o.existing) {
     openCard(o)
     return
   }
   const col = columnOf(o.stage_id)
-  if (col && !col.items.some(i => i.id === o.id)) {
-    col.items.unshift(o) // newest: top of the column
-    shiftPage(col, 1)
+  if (!col || col.items.some(i => i.id === o.id)) {
+    emit('changed')
+    return
   }
+  col.items.unshift(o) // newest: top of the column
+  shiftPage(col, 1)
   emit('changed')
+  // M7: the create answer has no seller, ad origin or meeting; the deal's own GET has them. The card is swapped in
+  // place (same position, never twice); if the GET fails the basic card simply stays: the deal was created.
+  try {
+    const full = (await salesOpportunitiesService.get(o.id)).data.data
+    const idx = col.items.findIndex(i => i.id === o.id)
+    if (idx !== -1 && full.status === 'aberta' && full.stage_id === col.stage.id) col.items.splice(idx, 1, full)
+  } catch {
+    // keep the basic card
+  }
 }
 
 // --- Card popup -------------------------------------------------------------------------------------------------

@@ -39,7 +39,7 @@ function mountIt(props: Record<string, unknown> = {}) {
     global: {
       plugins: [i18n],
       stubs: {
-        SalesOpportunityCard: { props: ['opportunity'], template: '<div data-testid="card">{{ opportunity.id }}</div>' },
+        SalesOpportunityCard: { props: ['opportunity'], template: '<div data-testid="card" :data-seller="opportunity.assigned_user?.full_name">{{ opportunity.id }}</div>' },
         SalesOpportunityDialog: { props: ['opportunity', 'open', 'requiresDirecionamento'], template: '<div data-testid="dialog">{{ opportunity.id }}</div>' },
         draggable: Draggable,
         CrmStagePopover: { props: ['stage', 'canDelete'], template: '<button data-testid="stage-edit" />' },
@@ -177,6 +177,19 @@ describe('CrmPipelineBoard', () => {
     expect(w.findAll('[data-testid="stage-count"]').map(c => c.text())).toEqual(['7', '0', '0'])
   })
 
+  it('a refused move shows the server reason translated (M5); an unknown one as it came', async () => {
+    sales.moveToStage.mockRejectedValue({ isAxiosError: true, response: { status: 400, data: { message: 'Only open opportunities can change stage' } } })
+    let w = mountIt()
+    await flushPromises()
+    await drag(w, 'col-s2')
+    expect(toast.error).toHaveBeenLastCalledWith(pt.crmDeals.errors.notOpen)
+    sales.moveToStage.mockRejectedValue({ isAxiosError: true, response: { status: 400, data: { message: 'brand new reason' } } })
+    w = mountIt()
+    await flushPromises()
+    await drag(w, 'col-s2')
+    expect(toast.error).toHaveBeenLastCalledWith('brand new reason')
+  })
+
   it('a stage that needs a direcionamento: the card goes back, the reason is shown and the card opens', async () => {
     const needs = { ...pipeline, stages: pipeline.stages.map(s => s.id === 's2' ? { ...s, requires_direcionamento: true } : s) }
     sales.moveToStage.mockRejectedValue(Object.assign(new Error('400'), { isAxiosError: true, response: { status: 400 } }))
@@ -308,6 +321,18 @@ describe('CrmPipelineBoard', () => {
     expect(w.emitted('reload')).toBeUndefined()
   })
 
+  it('renaming to a name in use shows the 409 translated (M5)', async () => {
+    crm.updateStage.mockRejectedValue({ isAxiosError: true, response: { status: 409, data: { message: 'A stage with this name already exists in the pipeline' } } })
+    const w = mountIt()
+    await flushPromises()
+    await w.find('[data-stage-id="s2"] h3').trigger('click')
+    const input = w.find('[data-testid="stage-rename"]')
+    await input.setValue('Potencial')
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(toast.error).toHaveBeenCalledWith(pt.crmDeals.errors.nameTaken)
+  })
+
   it('without crm.stages:write: no "+", no pencil, no rename, no header drag', async () => {
     perms.keys = new Set(['sales_opportunities:read', 'sales_opportunities:write'])
     const w = mountIt()
@@ -333,13 +358,26 @@ describe('CrmPipelineBoard', () => {
     await flushPromises()
   }
 
-  it('quick deal: contact, then the create dialog in that stage; the new deal tops the column', async () => {
+  it('quick deal: contact, then the create dialog in that stage; the new deal tops the column, complete (M7)', async () => {
     sales.list.mockImplementation((p: Record<string, string>) =>
       ok({ opportunities: p.stage_id === 's2' ? [deal('d2', 's2')] : [], total: 0, has_more: false }))
+    sales.get.mockReturnValue(ok({ ...deal('d9', 's2'), assigned_user: { id: 'u1', full_name: 'Vendedor Teste' } }))
     const w = mountIt()
     await flushPromises()
     await quickDeal(w, { ...deal('d9', 's2'), existing: false })
+    expect(sales.get).toHaveBeenCalledWith('d9')
     expect(cardsIn(w, 's2')).toEqual(['d9', 'd2'])
+    expect(w.find('[data-stage-id="s2"] [data-testid="card"]').attributes('data-seller')).toBe('Vendedor Teste')
+    expect(w.emitted('changed')).toHaveLength(1)
+  })
+
+  it('quick deal whose re-read fails: the basic card still goes in, once, and no error is shown', async () => {
+    sales.get.mockRejectedValue(new Error('offline'))
+    const w = mountIt()
+    await flushPromises()
+    await quickDeal(w, { ...deal('d9', 's2'), existing: false })
+    expect(cardsIn(w, 's2')).toEqual(['d9'])
+    expect(toast.error).not.toHaveBeenCalled()
     expect(w.emitted('changed')).toHaveLength(1)
   })
 
@@ -347,6 +385,7 @@ describe('CrmPipelineBoard', () => {
     const w = mountIt()
     await flushPromises()
     await quickDeal(w, { ...deal('d1', 's1'), existing: true })
+    expect(sales.get).not.toHaveBeenCalled()
     expect(cardsIn(w, 's2')).toEqual([])
     expect(cardsIn(w, 's1')).toEqual(['d1'])
     expect(w.find('[data-testid="dialog"]').text()).toBe('d1')

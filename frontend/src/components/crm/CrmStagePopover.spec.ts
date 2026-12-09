@@ -7,7 +7,8 @@ import pt from '@/i18n/locales/pt-BR.json'
 const crm = vi.hoisted(() => ({ updateStage: vi.fn() }))
 const features = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('@/services/api', () => ({ crmService: crm, salesFeaturesService: features }))
-vi.mock('vue-sonner', () => ({ toast: { error: vi.fn() } }))
+const toast = vi.hoisted(() => ({ error: vi.fn() }))
+vi.mock('vue-sonner', () => ({ toast }))
 
 import CrmStagePopover from './CrmStagePopover.vue'
 
@@ -64,6 +65,16 @@ describe('CrmStagePopover', () => {
     await flushPromises()
     expect(crm.updateStage).not.toHaveBeenCalled()
     expect(w.emitted('saved')).toBeUndefined()
+  })
+
+  it("the server's reason is shown translated (M5)", async () => {
+    crm.updateStage.mockRejectedValue({ isAxiosError: true, response: { status: 400, data: { message: 'sla_days must be between 1 and 365' } } })
+    const w = mountIt()
+    await flushPromises()
+    await w.find('[data-testid="stage-sla"]').setValue('400')
+    await w.find('[data-testid="stage-save"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).toHaveBeenCalledWith(pt.crmDeals.errors.slaInvalid)
   })
 
   it('warns when the organization has SLA or direcionamento turned off', async () => {

@@ -6,7 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Pencil, Trash2, AlertTriangle } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { crmErrorMessage } from '@/lib/crmErrors'
 import { crmService, salesFeaturesService } from '@/services/api'
 import type { CRMStage, CRMStagePatch } from '@/services/api'
 
@@ -49,7 +49,7 @@ async function save() {
     open.value = false
     emit('saved', data.data)
   } catch (e) {
-    toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))
+    toast.error(crmErrorMessage(e, t('crmDeals.stageSaveFailed'), t))
   } finally {
     saving.value = false
   }
