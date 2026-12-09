@@ -92,13 +92,22 @@ async function stageIdFor(orgId: string, legacyKey: string): Promise<string> {
 }
 
 // A native drag the way Sortable needs it: press, a few small moves to start, then a gradual path to the target.
+// A real browser keeps firing dragover while the pointer rests on the target; Playwright fires it only on a mouse
+// move. So the drag waits for Sortable's ghost to exist, and over the target it nudges the pointer until the ghost
+// sits there: on a busy machine the first dragover can arrive before Sortable is ready and nothing else would follow.
 async function dragCard(page: Page, card: Locator, target: Locator): Promise<void> {
   const a = (await card.boundingBox())!
   await page.mouse.move(a.x + a.width / 2, a.y + 20)
   await page.mouse.down()
   await page.mouse.move(a.x + a.width / 2 + 10, a.y + 40, { steps: 5 })
+  await expect(page.locator('.sortable-ghost')).toHaveCount(1)
   const b = (await target.boundingBox())!
   await page.mouse.move(b.x + b.width / 2, b.y + 40, { steps: 25 })
+  let nudge = 0
+  await expect(async () => {
+    await page.mouse.move(b.x + b.width / 2 + (nudge++ % 2) * 2, b.y + 40)
+    await expect(target.locator('.sortable-ghost')).toHaveCount(1, { timeout: 250 })
+  }).toPass({ timeout: 5000 })
   await page.mouse.up()
 }
 
