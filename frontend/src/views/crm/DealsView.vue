@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useDebounceFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { PageHeader, DateRangePicker, ConfirmDialog } from '@/components/shared'
+import { PageHeader, DateRangePicker, ConfirmDialog, SearchInput } from '@/components/shared'
 import { SquareKanban, Store, UserRound, X, GitBranch, List, ListFilter, CalendarDays } from 'lucide-vue-next'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -60,7 +61,14 @@ function choosePipeline(id: unknown) {
 
 // Filters: the same ones as the Central (store/seller for supervisors; quick filters for everyone), kept in the URL.
 // The server applies them identically to the cards, the column totals and the indicators.
-const { unitFilter, sellerFilter, quick, toggleQuick, filterParams, activeQuickCount, clearQuickFilters, scopeInfo } = useCrmDealFilters()
+const { unitFilter, sellerFilter, search, quick, toggleQuick, filterParams, activeQuickCount, clearQuickFilters, scopeInfo } = useCrmDealFilters()
+
+// The search box: what is typed reaches ?q= after a short pause; a ?q= changed from outside (back/forward) fills
+// the box without writing the URL again (that would drop the list page).
+const searchText = ref(search.value)
+const pushSearch = useDebounceFn((v: string) => { if (v.trim() !== search.value) search.value = v }, 300)
+watch(searchText, v => { void pushSearch(v) })
+watch(search, v => { if (v !== searchText.value.trim()) searchText.value = v })
 const latest = useLatest()
 
 // Quadro (open deals by stage) or Lista (every deal, closed ones included), in the URL as ?view=board|list.
@@ -258,6 +266,14 @@ onMounted(async () => {
           </Button>
         </PopoverContent>
       </Popover>
+      <SearchInput
+        v-model="searchText"
+        data-testid="deals-search"
+        class="w-full max-w-sm [&_input]:h-7 [&_input]:text-xs"
+        :placeholder="$t('crmDeals.searchPlaceholder')"
+        :label="$t('crmDeals.searchLabel')"
+        :clear-label="$t('crmDeals.searchClear')"
+      />
       <dl class="flex flex-wrap items-baseline gap-x-6 gap-y-1" data-testid="deal-indicators">
         <div v-for="k in indicators" :key="k.key" class="flex items-baseline gap-2">
           <dt class="text-xs text-muted-foreground">{{ k.label }}</dt>
@@ -269,6 +285,13 @@ onMounted(async () => {
       </dl>
     </div>
 
+    <!-- The board shows open deals only: the summary's open count says whether the search found any. -->
+    <p
+      v-if="view === 'board' && filterParams.q && summary?.abertas === 0"
+      data-testid="search-empty"
+      class="shrink-0 px-4 pt-3 text-sm text-muted-foreground"
+      role="status"
+    >{{ $t('crmDeals.searchEmpty', { term: filterParams.q }) }}</p>
     <div class="min-h-0 flex-1">
       <div v-if="pipelinesFailed" class="p-6 text-center">
         <p class="text-sm text-muted-foreground">{{ $t('crmDeals.loadFailed') }}</p>

@@ -32,6 +32,10 @@
     "openDeals": "Open deals"
   },
   "crmDeals": {
+    "searchPlaceholder": "Search by no., customer, phone, CPF/CNPJ, invoice, order",
+    "searchLabel": "Search deals",
+    "searchClear": "Clear search",
+    "searchEmpty": "No deals found for '{term}'",
     "exportPdf": "Export PDF",
     "exporting": "Generating PDF…",
     "exportTooLarge": "More than 2,000 deals in this selection. Narrow the filters (store, seller, stage) and export again.",

@@ -230,7 +230,7 @@ defineExpose({ refresh: load })
         :columns="columns"
         :is-loading="loading"
         :empty-icon="SquareKanban"
-        :empty-title="$t('crmDeals.listEmpty')"
+        :empty-title="filters.q ? $t('crmDeals.searchEmpty', { term: filters.q }) : $t('crmDeals.listEmpty')"
         server-pagination
         :current-page="page"
         :total-items="total"

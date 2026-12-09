@@ -33,9 +33,9 @@ const deal = (id: string, extra = {}) => ({
 // Stand-ins: the table renders each column's cell slot; the selector is a plain component we can drive.
 const DataTable = defineComponent({
   name: 'DataTable',
-  props: ['items', 'columns', 'totalItems', 'currentPage', 'pageSize', 'serverPagination', 'isLoading'],
+  props: ['items', 'columns', 'totalItems', 'currentPage', 'pageSize', 'serverPagination', 'isLoading', 'emptyTitle'],
   emits: ['page-change', 'update:currentPage'],
-  template: `<div data-testid="table" :data-total="totalItems" :data-page="currentPage" :data-page-size="pageSize">
+  template: `<div data-testid="table" :data-empty-title="emptyTitle" :data-total="totalItems" :data-page="currentPage" :data-page-size="pageSize">
     <div v-for="item in items" :key="item.id" data-testid="row">
       <span v-for="c in columns" :key="c.key" :data-col="c.key"><slot :name="'cell-' + c.key" :item="item" :index="0">{{ item[c.key] }}</slot></span>
     </div></div>`,
@@ -283,5 +283,15 @@ describe('CrmDealsList', () => {
       await flushPromises()
       expect(w.get('[data-testid="export-pdf"]').attributes('disabled')).toBeUndefined()
     })
+  })
+
+  it('with a search and nothing found, the empty title names the term; without one, the usual text', async () => {
+    sales.list.mockReturnValue(ok({ opportunities: [], total: 0 }))
+    const w = mountIt({ filters: { q: 'xyz' } })
+    await flushPromises()
+    expect(w.find('[data-testid="table"]').attributes('data-empty-title')).toBe("Nenhum negócio encontrado para 'xyz'")
+    await w.setProps({ filters: {} })
+    await flushPromises()
+    expect(w.find('[data-testid="table"]').attributes('data-empty-title')).toBe('Nenhum negócio encontrado')
   })
 })
