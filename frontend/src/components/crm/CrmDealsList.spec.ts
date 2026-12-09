@@ -58,7 +58,7 @@ function mountIt(props: Record<string, unknown> = {}) {
         SelectValue: true,
         SelectContent: { template: '<div><slot /></div>' },
         SelectItem: { props: ['value'], template: '<div data-testid="filter-option" :data-value="value"><slot /></div>' },
-        SalesOpportunityDialog: { props: ['opportunity', 'open', 'requiresDirecionamento'], template: '<div v-if="open" data-testid="dialog">{{ opportunity.id }}|{{ String(requiresDirecionamento) }}</div>' },
+        SalesOpportunityDialog: { props: ['opportunity', 'open', 'requiresDirecionamento', 'stageName'], template: '<div v-if="open" data-testid="dialog" :data-stage-name="stageName">{{ opportunity.id }}|{{ String(requiresDirecionamento) }}</div>' },
         DeleteConfirmDialog: { props: ['open'], emits: ['confirm', 'update:open'], template: '<div v-if="open" data-testid="bulk-confirm"><button data-testid="bulk-ok" @click="$emit(\'confirm\')" /></div>' },
         Checkbox: { props: ['checked'], emits: ['update:checked'], template: '<input type="checkbox" :checked="checked" @change="$emit(\'update:checked\', !checked)" />' },
       },
@@ -182,6 +182,8 @@ describe('CrmDealsList', () => {
     await flushPromises()
     await w.find('[data-testid="open-deal"]').trigger('click')
     expect(w.find('[data-testid="dialog"]').text()).toBe('d3|true')
+    // I-2: and its CRM stage by name (renamed or new stages too), not the legacy enum.
+    expect(w.find('[data-testid="dialog"]').attributes('data-stage-name')).toBe('Orçamento')
   })
 
   // Foco 3: a link to a converted deal opens its dialog on the Lista too, and the URL is left clean.

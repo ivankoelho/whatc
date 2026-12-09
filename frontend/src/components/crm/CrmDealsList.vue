@@ -272,6 +272,7 @@ defineExpose({ refresh: load })
       v-model:open="dialogOpen"
       :opportunity="selected"
       :requires-direcionamento="stageOf(selected.stage_id)?.requires_direcionamento"
+      :stage-name="stageOf(selected.stage_id)?.name"
       @saved="onSaved"
       @direcionamento-change="onSaved"
       @convert="emit('convert', $event)"

@@ -18,6 +18,7 @@ const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
 vi.mock('vue-sonner', () => ({ toast }))
 
 import CrmPipelineBoard from './CrmPipelineBoard.vue'
+import { Spinner } from '@/components/ui/spinner'
 
 const i18n = createI18n({ legacy: false, locale: 'pt-BR', messages: { 'pt-BR': pt } })
 const ok = (data: unknown) => Promise.resolve({ data: { data } })
@@ -40,7 +41,7 @@ function mountIt(props: Record<string, unknown> = {}) {
       plugins: [i18n],
       stubs: {
         SalesOpportunityCard: { props: ['opportunity'], template: '<div data-testid="card" :data-seller="opportunity.assigned_user?.full_name">{{ opportunity.id }}</div>' },
-        SalesOpportunityDialog: { props: ['opportunity', 'open', 'requiresDirecionamento'], template: '<div data-testid="dialog">{{ opportunity.id }}</div>' },
+        SalesOpportunityDialog: { props: ['opportunity', 'open', 'requiresDirecionamento', 'stageName'], template: '<div data-testid="dialog" :data-stage-name="stageName">{{ opportunity.id }}</div>' },
         draggable: Draggable,
         CrmStagePopover: { props: ['stage', 'canDelete'], template: '<button data-testid="stage-edit" />' },
         DeleteCrmStageDialog: true,
@@ -126,6 +127,8 @@ describe('CrmPipelineBoard', () => {
     expect(replace).toHaveBeenCalledWith({ query: { pipeline: 'p1' } })
     expect(sales.get).toHaveBeenCalledWith('d9')
     expect(w.find('[data-testid="dialog"]').text()).toBe('d9')
+    // I-2: the popup gets the deal's CRM stage by name (renamed or new stages too), not the legacy enum.
+    expect(w.find('[data-testid="dialog"]').attributes('data-stage-name')).toBe('Orçamento')
   })
 
   // Foco 3: a closed deal is not on the board, but its link still opens its popup.
@@ -523,6 +526,36 @@ describe('CrmPipelineBoard', () => {
     release()
     await flushPromises()
     expect(cardsIn(w, 's1')).toEqual(['fresh'])
+  })
+
+  // I-1: "load more" clicked while the board reloads (filters changed, a deal won) used to take over the column's
+  // request: the reload then never finished (spinner forever, old cards) and the page mixed the new filters with the
+  // old cursor.
+  it('a "load more" clicked during a reload asks for nothing, and the reload ends with the new cards and no spinner', async () => {
+    fakeServer(seed('s1', 45, 0))
+    const w = mountIt()
+    await flushPromises()
+    const pending: (() => void)[] = []
+    const fresh = (p: Record<string, string>) =>
+      ({ data: { data: { opportunities: p.stage_id === 's1' ? [deal('fresh', 's1')] : [], total: p.stage_id === 's1' ? 1 : 0, has_more: false } } })
+    sales.list.mockClear()
+    sales.list.mockImplementation((p: Record<string, string>) => new Promise(res => { pending.push(() => res(fresh(p))) }))
+    await w.setProps({ filters: { unit_id: 'u2' } })
+    await w.find('[data-stage-id="s1"] [data-testid="load-more"]').trigger('click')
+    pending.forEach(release => release())
+    await flushPromises()
+    expect(w.findAllComponents(Spinner)).toHaveLength(0)
+    expect(cardsIn(w, 's1')).toEqual(['fresh'])
+    expect(sales.list.mock.calls.filter(([p]) => p.before)).toEqual([])
+  })
+
+  it('"load more" is disabled while the board reloads', async () => {
+    fakeServer(seed('s1', 45, 0))
+    const w = mountIt()
+    await flushPromises()
+    sales.list.mockImplementation(() => new Promise(() => {}))
+    await w.setProps({ filters: { unit_id: 'u2' } })
+    expect(w.find('[data-stage-id="s1"] [data-testid="load-more"]').attributes('disabled')).toBeDefined()
   })
 
   // With the real vuedraggable (the stand-in above cannot show it): Sortable's callbacks in the order a real drop

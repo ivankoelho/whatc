@@ -61,6 +61,20 @@ describe('SalesOpportunityDialog', () => {
     expect(w.findAll('[data-testid="dialog-events"] li').map(li => li.text())[0]).toContain('Changed stage') // newest first
   })
 
+  // I-2/D7: the badge is the deal's state: its CRM stage while open (renamed or new stages too, whatever the legacy
+  // enum holds), its outcome once closed.
+  it.each([
+    ['aberta', 'Orçamento'],
+    ['convertida', 'Converted'],
+    ['perdida', 'Lost'],
+    ['cancelada', 'Cancelled'],
+  ])('the stage badge of a deal with status %s reads %s', async (status, label) => {
+    const w = mountIt(base({ status, stage: 'abrir_orcamento' }))
+    await w.setProps({ stageName: 'Orçamento' } as never)
+    await openIt(w)
+    expect(w.find('[data-testid="dialog-stage"]').text()).toBe(label)
+  })
+
   it('fills itself when it is mounted already open, which is how the board uses it', async () => {
     const w = mountIt(base({ interest: 'Trabalhista, Salvador' }), true)
     await flushPromises()

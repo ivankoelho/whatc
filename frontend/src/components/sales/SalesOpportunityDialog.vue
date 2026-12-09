@@ -25,7 +25,8 @@ import { Loader2, MessageCircle, CalendarClock, Megaphone, Sparkles, AlertTriang
 // requiresDirecionamento: whether the deal's CRM stage closes deals (the CRM board passes it from the stage); without
 // it, as on the Central, the legacy rule applies: the Direcionada stage. (Default undefined: an absent Boolean prop
 // would otherwise be cast to false.)
-const props = withDefaults(defineProps<{ open: boolean; opportunity: SalesOpportunity; requiresDirecionamento?: boolean }>(),
+// stageName: the name of the deal's CRM stage (board and list pass it), shown while the deal is open.
+const props = withDefaults(defineProps<{ open: boolean; opportunity: SalesOpportunity; requiresDirecionamento?: boolean; stageName?: string }>(),
   { requiresDirecionamento: undefined })
 const emit = defineEmits<{
   'update:open': [value: boolean]
@@ -62,6 +63,8 @@ const stageLabel = computed(() => {
   const o = props.opportunity
   if (o.status === 'convertida') return t('sales.statusConvertida')
   if (o.status === 'perdida') return t('sales.statusPerdida')
+  if (o.status === 'cancelada') return t('sales.statusCancelada')
+  if (props.stageName) return props.stageName
   return t({ potencial: 'sales.stagePotencial', abrir_orcamento: 'sales.stageAbrirOrcamento', direcionada: 'sales.stageDirecionada' }[o.stage] ?? 'sales.stagePotencial')
 })
 

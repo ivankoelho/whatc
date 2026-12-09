@@ -12,7 +12,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
 import { Plus, Trophy, XCircle } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
-import { useLatest, useOpportunityFromQuery } from '@/composables/useCrmDealFilters'
+import { useOpportunityFromQuery } from '@/composables/useCrmDealFilters'
 import { crmService, salesOpportunitiesService } from '@/services/api'
 import type { CRMPipeline, CRMStage, SalesOpportunity } from '@/services/api'
 import SalesOpportunityCard from '@/components/sales/SalesOpportunityCard.vue'
@@ -69,34 +69,37 @@ function paramsFor(stageId: string, before: string | null): Record<string, strin
   return params
 }
 
-// Each column's requests share the key column:<stage_id>: a newer load (filters changed, refresh) drops an older
-// response still in flight, so the board never shows cards of a previous filter.
-const latest = useLatest()
+// Every reload (filters changed, refresh) is a new generation: only the newest one fills the columns and ends the
+// spinner, and a page that was asked for before it belongs to the columns it replaced, so it is dropped. The board
+// never shows cards of a previous filter, nor pages the new filter from an old cursor.
+let generation = 0
 
 async function loadAll() {
+  const gen = ++generation
   loading.value = true
   failed.value = false
   try {
     const list = stages.value
-    const results = await Promise.all(list.map(s => latest(`column:${s.id}`, salesOpportunitiesService.list(paramsFor(s.id, null)))))
-    if (results.some(r => !r)) return
+    const results = await Promise.all(list.map(s => salesOpportunitiesService.list(paramsFor(s.id, null))))
+    if (gen !== generation) return
     columns.value = list.map((stage, i) => {
       const { opportunities, total, has_more } = results[i]!.data.data
       return { stage, items: [...opportunities].sort(byOpenedAtDesc), cursor: cursorAfter(opportunities), total, hasMore: has_more, loadingMore: false }
     })
-    loading.value = false
   } catch {
-    failed.value = true
-    loading.value = false
+    if (gen === generation) failed.value = true
+  } finally {
+    if (gen === generation) loading.value = false
   }
 }
 
 async function loadMore(col: Column) {
+  if (loading.value || col.loadingMore) return // during a reload these columns and cursors are on their way out
+  const gen = generation
   col.loadingMore = true
   try {
-    const res = await latest(`column:${col.stage.id}`, salesOpportunitiesService.list(paramsFor(col.stage.id, col.cursor)))
-    if (!res) return
-    const { data } = res
+    const { data } = await salesOpportunitiesService.list(paramsFor(col.stage.id, col.cursor))
+    if (gen !== generation) return
     const page = data.data.opportunities
     appendNew(col.items, page)
     col.items.sort(byOpenedAtDesc)
@@ -104,7 +107,7 @@ async function loadMore(col: Column) {
     col.total = data.data.total
     col.hasMore = data.data.has_more
   } catch (e) {
-    toast.error(getErrorMessage(e, t('crmDeals.loadFailed')))
+    if (gen === generation) toast.error(getErrorMessage(e, t('crmDeals.loadFailed')))
   } finally {
     col.loadingMore = false
   }
@@ -448,7 +451,7 @@ defineExpose({ refresh: loadAll })
                       variant="ghost"
                       size="sm"
                       class="order-last w-full shrink-0 text-xs"
-                      :disabled="col.loadingMore"
+                      :disabled="loading || col.loadingMore"
                       @click="loadMore(col)"
                     >
                       <Spinner v-if="col.loadingMore" class="mr-1.5 h-3 w-3" />
@@ -549,6 +552,7 @@ defineExpose({ refresh: loadAll })
       v-model:open="dialogOpen"
       :opportunity="selected"
       :requires-direcionamento="selectedStage?.requires_direcionamento"
+      :stage-name="selectedStage?.name"
       @saved="onDialogSaved"
       @direcionamento-change="onDialogSaved"
       @convert="emit('convert', $event)"
