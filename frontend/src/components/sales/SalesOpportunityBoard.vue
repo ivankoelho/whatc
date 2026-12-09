@@ -13,7 +13,7 @@ import { salesOpportunitiesService } from '@/services/api'
 import type { SalesOpportunity, SalesOpportunityStage } from '@/services/api'
 import SalesOpportunityCard from './SalesOpportunityCard.vue'
 import SalesOpportunityDialog from './SalesOpportunityDialog.vue'
-import { byOpenedAtDesc, cardOrder, placePreview } from '@/lib/board-order'
+import { appendNew, byOpenedAtDesc, cardOrder, cursorAfter, placePreview } from '@/lib/board-order'
 
 // Manual filters from the sales screen (seller / store). The backend already
 // scopes every request to what the user may see (own / team / all).
@@ -55,7 +55,7 @@ const PAGE_SIZE = 20
 interface ColumnState {
   key: ColumnKey
   items: SalesOpportunity[]
-  offset: number
+  cursor: string | null // the last deal the server sent for this column; only a received page moves it
   total: number
   hasMore: boolean
   loadingMore: boolean
@@ -73,11 +73,12 @@ function columnKeyFor(o: SalesOpportunity): ColumnKey | null {
 }
 
 function emptyColumn(key: ColumnKey): ColumnState {
-  return { key, items: [], offset: 0, total: 0, hasMore: false, loadingMore: false }
+  return { key, items: [], cursor: null, total: 0, hasMore: false, loadingMore: false }
 }
 
-function paramsFor(key: ColumnKey, offset: number): Record<string, string> {
-  const params: Record<string, string> = { limit: String(PAGE_SIZE), offset: String(offset) }
+function paramsFor(key: ColumnKey, before: string | null): Record<string, string> {
+  const params: Record<string, string> = { limit: String(PAGE_SIZE) }
+  if (before) params.before = before
   if (props.filters?.assigned_user_id) params.assigned_user_id = props.filters.assigned_user_id
   if (props.filters?.unit_id) params.unit_id = props.filters.unit_id
   for (const k of ['ai', 'from_ad', 'has_meeting', 'unassigned', 'task_overdue'] as const) {
@@ -102,28 +103,38 @@ const pending = ref(new Set<string>())
 /** Origem do arrasto, capturada no início e usada na reversão. */
 let dragOrigin: { opportunityId: string; fromKey: ColumnKey } | null = null
 
+// Each load (filters changed, refresh) starts a new generation; an answer from an older one is dropped, so columns of
+// a previous filter never replace or join the current ones.
+let generation = 0
+
 async function loadAll() {
+  const gen = ++generation
   loading.value = true
   failed.value = false
   try {
-    const results = await Promise.all(COLUMN_DEFS.map(c => salesOpportunitiesService.list(paramsFor(c.key, 0))))
+    const results = await Promise.all(COLUMN_DEFS.map(c => salesOpportunitiesService.list(paramsFor(c.key, null))))
+    if (gen !== generation) return
     columns.value = COLUMN_DEFS.map((c, i) => {
       const { opportunities, total, has_more } = results[i].data.data
-      return { key: c.key, items: opportunities, offset: opportunities.length, total, hasMore: has_more, loadingMore: false }
+      return { key: c.key, items: opportunities, cursor: cursorAfter(opportunities), total, hasMore: has_more, loadingMore: false }
     })
   } catch {
-    failed.value = true
+    if (gen === generation) failed.value = true
   } finally {
-    loading.value = false
+    if (gen === generation) loading.value = false
   }
 }
 
 async function loadMore(col: ColumnState) {
+  const gen = generation
   col.loadingMore = true
   try {
-    const { data } = await salesOpportunitiesService.list(paramsFor(col.key, col.offset))
-    col.items.push(...data.data.opportunities)
-    col.offset += data.data.opportunities.length
+    const { data } = await salesOpportunitiesService.list(paramsFor(col.key, col.cursor))
+    if (gen !== generation) return
+    const page = data.data.opportunities
+    appendNew(col.items, page)
+    col.items.sort(byOpenedAtDesc)
+    col.cursor = cursorAfter(page) ?? col.cursor
     col.total = data.data.total
     col.hasMore = data.data.has_more
   } catch (e) {

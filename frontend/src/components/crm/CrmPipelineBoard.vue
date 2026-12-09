@@ -7,7 +7,7 @@ import draggable from 'vuedraggable'
 import { getErrorMessage } from '@/lib/api-utils'
 import { crmErrorMessage } from '@/lib/crmErrors'
 import { formatCurrency } from '@/lib/currency'
-import { byOpenedAtDesc, cardOrder, placePreview } from '@/lib/board-order'
+import { appendNew, byOpenedAtDesc, cardOrder, cursorAfter, placePreview } from '@/lib/board-order'
 import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
 import { Plus, Trophy, XCircle } from 'lucide-vue-next'
@@ -52,7 +52,7 @@ const PAGE_SIZE = 20
 interface Column {
   stage: CRMStage
   items: SalesOpportunity[]
-  offset: number
+  cursor: string | null // the last deal the server sent for this column; only a received page moves it
   total: number
   hasMore: boolean
   loadingMore: boolean
@@ -63,8 +63,10 @@ const columns = ref<Column[]>([])
 const loading = ref(false)
 const failed = ref(false)
 
-function paramsFor(stageId: string, offset: number): Record<string, string> {
-  return { ...props.filters, stage_id: stageId, status: 'aberta', limit: String(PAGE_SIZE), offset: String(offset) }
+function paramsFor(stageId: string, before: string | null): Record<string, string> {
+  const params: Record<string, string> = { ...props.filters, stage_id: stageId, status: 'aberta', limit: String(PAGE_SIZE) }
+  if (before) params.before = before
+  return params
 }
 
 // Each column's requests share the key column:<stage_id>: a newer load (filters changed, refresh) drops an older
@@ -76,11 +78,11 @@ async function loadAll() {
   failed.value = false
   try {
     const list = stages.value
-    const results = await Promise.all(list.map(s => latest(`column:${s.id}`, salesOpportunitiesService.list(paramsFor(s.id, 0)))))
+    const results = await Promise.all(list.map(s => latest(`column:${s.id}`, salesOpportunitiesService.list(paramsFor(s.id, null)))))
     if (results.some(r => !r)) return
     columns.value = list.map((stage, i) => {
       const { opportunities, total, has_more } = results[i]!.data.data
-      return { stage, items: [...opportunities].sort(byOpenedAtDesc), offset: opportunities.length, total, hasMore: has_more, loadingMore: false }
+      return { stage, items: [...opportunities].sort(byOpenedAtDesc), cursor: cursorAfter(opportunities), total, hasMore: has_more, loadingMore: false }
     })
     loading.value = false
   } catch {
@@ -92,11 +94,13 @@ async function loadAll() {
 async function loadMore(col: Column) {
   col.loadingMore = true
   try {
-    const res = await latest(`column:${col.stage.id}`, salesOpportunitiesService.list(paramsFor(col.stage.id, col.offset)))
+    const res = await latest(`column:${col.stage.id}`, salesOpportunitiesService.list(paramsFor(col.stage.id, col.cursor)))
     if (!res) return
     const { data } = res
-    col.items.push(...data.data.opportunities)
-    col.offset += data.data.opportunities.length
+    const page = data.data.opportunities
+    appendNew(col.items, page)
+    col.items.sort(byOpenedAtDesc)
+    col.cursor = cursorAfter(page) ?? col.cursor
     col.total = data.data.total
     col.hasMore = data.data.has_more
   } catch (e) {
@@ -106,11 +110,10 @@ async function loadMore(col: Column) {
   }
 }
 
-// A card that moved in or out of a loaded column shifts its server-side page by one.
-function shiftPage(col: Column | undefined, by: 1 | -1) {
-  if (!col) return
-  col.offset += by
-  col.total += by
+// A card that moved in or out of a column changes its count; the cursor stays (the next page is still what follows
+// the last deal the server sent, and a card already shown is skipped if it comes back).
+function shiftTotal(col: Column | undefined, by: 1 | -1) {
+  if (col) col.total += by
 }
 
 const totalsOf = (stageId: string) => props.stageTotals[stageId] ?? { count: 0, value: 0 }
@@ -168,8 +171,8 @@ async function onColumnChange(toCol: Column, evt: { added?: { element: SalesOppo
     const { data } = await salesOpportunitiesService.moveToStage(opp.id, toCol.stage.id)
     const idx = toCol.items.findIndex(i => i.id === opp.id)
     if (idx !== -1) toCol.items.splice(idx, 1, data.data)
-    shiftPage(columnOf(origin.stageId), -1) // so "load more" neither skips nor repeats a deal
-    shiftPage(toCol, 1)
+    shiftTotal(columnOf(origin.stageId), -1)
+    shiftTotal(toCol, 1)
     emit('changed')
   } catch (e) {
     putBack(opp, origin.stageId)
@@ -292,7 +295,7 @@ async function onQuickCreated(o: SalesOpportunity & { existing?: boolean }) {
     return
   }
   col.items.unshift(o) // newest: top of the column
-  shiftPage(col, 1)
+  shiftTotal(col, 1)
   emit('changed')
   // M7: the create answer has no seller, ad origin or meeting; the deal's own GET has them. The card is swapped in
   // place (same position, never twice); if the GET fails the basic card simply stays: the deal was created.

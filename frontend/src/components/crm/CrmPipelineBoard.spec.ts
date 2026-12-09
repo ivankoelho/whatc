@@ -88,7 +88,8 @@ describe('CrmPipelineBoard', () => {
     const w = mountIt()
     await flushPromises()
     expect(sales.list).toHaveBeenCalledTimes(3)
-    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's1', status: 'aberta', unit_id: 'u1', offset: '0' }))
+    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's1', status: 'aberta', unit_id: 'u1', limit: '20' }))
+    expect(sales.list.mock.calls.every(([p]) => !('before' in p) && !('offset' in p))).toBe(true)
     expect(w.find('[data-stage-id="s1"]').findAll('[data-testid="card"]').map(c => c.text())).toEqual(['d1'])
   })
 
@@ -144,8 +145,8 @@ describe('CrmPipelineBoard', () => {
     const d1 = from.props('modelValue')[0]
     from.vm.$emit('start', { oldIndex: 0 })
     await w.vm.$nextTick()
-    from.vm.$emit('update:modelValue', [])
-    target.vm.$emit('update:modelValue', [d1])
+    from.vm.$emit('update:modelValue', from.props('modelValue').slice(1))
+    target.vm.$emit('update:modelValue', [d1, ...target.props('modelValue')])
     target.vm.$emit('change', { added: { element: d1, newIndex: 0 } })
     from.vm.$emit('change', { removed: { element: d1, oldIndex: 0 } })
     from.vm.$emit('end')
@@ -407,18 +408,120 @@ describe('CrmPipelineBoard', () => {
     expect(w.find('[data-stage-id="s1"] [data-testid="quick-deal"]').exists()).toBe(true)
   })
 
-  it('after a move, "load more" continues from the right place in both columns', async () => {
-    sales.list.mockImplementation((p: Record<string, string>) =>
-      ok({ opportunities: p.stage_id === 's1' ? [deal('d1', 's1')] : p.stage_id === 's2' ? [deal('d2', 's2')] : [], total: 30, has_more: p.stage_id !== 's3' }))
-    sales.moveToStage.mockReturnValue(ok({ ...deal('d1', 's2') }))
+  // "Load more" pages with the API's cursor. This fake server follows the API: deals of a stage in opened_at DESC,
+  // id DESC order, before=<opened_at>,<id> returns what follows it, has_more when anything is left after the page.
+  type Row = ReturnType<typeof deal>
+  function fakeServer(db: Row[]) {
+    const desc = (a: Row, b: Row) => (a.opened_at === b.opened_at ? (a.id < b.id ? 1 : -1) : a.opened_at < b.opened_at ? 1 : -1)
+    sales.list.mockImplementation((p: Record<string, string>) => {
+      let rows = db.filter(d => d.stage_id === p.stage_id).sort(desc)
+      const total = rows.length
+      if (p.before) {
+        const [at, id] = p.before.split(',')
+        rows = rows.filter(d => d.opened_at < at! || (d.opened_at === at && d.id < id!))
+      }
+      const limit = Number(p.limit)
+      return ok({ opportunities: rows.slice(0, limit).map(d => ({ ...d })), total, has_more: rows.length > limit })
+    })
+    sales.moveToStage.mockImplementation((id: string, stageId: string) => {
+      const row = db.find(d => d.id === id)!
+      row.stage_id = stageId
+      return ok({ ...row })
+    })
+  }
+  // Deal `n` of a stage, `minutes` before a fixed instant: ISO strings that order like the dates they hold.
+  const at = (minutes: number) => new Date(Date.UTC(2026, 11, 8, 12) - minutes * 60_000).toISOString()
+  const seed = (stageId: string, n: number, from: number) =>
+    Array.from({ length: n }, (_, i) => ({ ...deal(`${stageId}-${String(i).padStart(2, '0')}`, stageId), opened_at: at(from + i) }))
+  async function loadEverything(w: ReturnType<typeof mountIt>, s: string) {
+    for (let i = 0; i < 20 && w.find(`[data-stage-id="${s}"] [data-testid="load-more"]`).exists(); i++) {
+      await w.find(`[data-stage-id="${s}"] [data-testid="load-more"]`).trigger('click')
+      await flushPromises()
+    }
+  }
+  const idsIn = (db: Row[], s: string) => db.filter(d => d.stage_id === s).sort((a, b) => (a.opened_at < b.opened_at ? 1 : -1)).map(d => d.id)
+
+  it('"load more" asks for the deals after the last one the server sent, until every deal is shown exactly once', async () => {
+    const db = seed('s1', 45, 0)
+    fakeServer(db)
     const w = mountIt()
     await flushPromises()
-    await drag(w, 'col-s2')
-    sales.list.mockClear()
+    expect(cardsIn(w, 's1')).toHaveLength(20)
     await w.find('[data-stage-id="s1"] [data-testid="load-more"]').trigger('click')
+    await flushPromises()
+    const last = db[19]!
+    expect(sales.list).toHaveBeenLastCalledWith(expect.objectContaining({ stage_id: 's1', before: `${last.opened_at},${last.id}` }))
+    await loadEverything(w, 's1')
+    expect(cardsIn(w, 's1')).toEqual(idsIn(db, 's1'))
+    expect(w.find('[data-stage-id="s1"] [data-testid="load-more"]').exists()).toBe(false)
+  })
+
+  it('with 40 cards loaded, an older deal dragged in neither moves the cursors nor leaves gaps or repeats in either column', async () => {
+    // s2: 50 deals; s1: 30 deals, all older than every s2 deal, so the one dragged lands past s2's cursor.
+    const db = [...seed('s2', 50, 0), ...seed('s1', 30, 100)]
+    fakeServer(db)
+    const w = mountIt()
+    await flushPromises()
     await w.find('[data-stage-id="s2"] [data-testid="load-more"]').trigger('click')
     await flushPromises()
-    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's1', offset: '0' }))
-    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's2', offset: '2' }))
+    expect(cardsIn(w, 's2')).toHaveLength(40)
+    const s2Cursor = `${db[39]!.opened_at},${db[39]!.id}`
+
+    const moved = await drag(w, 'col-s2')
+    expect(moved.id).toBe('s1-00')
+    expect(sales.moveToStage).toHaveBeenCalledWith('s1-00', 's2')
+    expect(cardsIn(w, 's2')).toHaveLength(41)
+    expect(cardsIn(w, 's2').at(-1)).toBe('s1-00') // in its place by opened_at, below the loaded part
+
+    sales.list.mockClear()
+    await w.find('[data-stage-id="s2"] [data-testid="load-more"]').trigger('click')
+    await flushPromises()
+    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's2', before: s2Cursor }))
+    await w.find('[data-stage-id="s1"] [data-testid="load-more"]').trigger('click')
+    await flushPromises()
+    const s1First = db.find(d => d.id === 's1-19')!
+    expect(sales.list).toHaveBeenCalledWith(expect.objectContaining({ stage_id: 's1', before: `${s1First.opened_at},${s1First.id}` }))
+
+    await loadEverything(w, 's2')
+    await loadEverything(w, 's1')
+    expect(cardsIn(w, 's2')).toEqual(idsIn(db, 's2')) // 51, the moved deal once
+    expect(cardsIn(w, 's1')).toEqual(idsIn(db, 's1')) // 29, none skipped
+    expect(cardsIn(w, 's2')).toHaveLength(51)
+    expect(cardsIn(w, 's1')).toHaveLength(29)
+  })
+
+  it('a page that fails keeps the cursor: the next click asks for the same page', async () => {
+    const db = seed('s1', 45, 0)
+    fakeServer(db)
+    const w = mountIt()
+    await flushPromises()
+    const serve = sales.list.getMockImplementation()!
+    sales.list.mockImplementationOnce(() => Promise.reject(new Error('boom')))
+    await w.find('[data-stage-id="s1"] [data-testid="load-more"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).toHaveBeenCalled()
+    sales.list.mockImplementation(serve)
+    await w.find('[data-stage-id="s1"] [data-testid="load-more"]').trigger('click')
+    await flushPromises()
+    const before = sales.list.mock.calls.slice(-2).map(([p]) => p.before)
+    expect(before[0]).toBe(before[1])
+    expect(cardsIn(w, 's1')).toEqual(idsIn(db, 's1').slice(0, 40))
+  })
+
+  it('a "load more" still in flight when the filters change never reaches the new columns', async () => {
+    const db = seed('s1', 45, 0)
+    fakeServer(db)
+    const serve = sales.list.getMockImplementation()!
+    const w = mountIt()
+    await flushPromises()
+    let release!: () => void
+    sales.list.mockImplementationOnce((p: Record<string, string>) => new Promise(res => { release = () => res(serve(p)) }))
+    await w.find('[data-stage-id="s1"] [data-testid="load-more"]').trigger('click')
+    sales.list.mockImplementation((p: Record<string, string>) => ok({ opportunities: p.stage_id === 's1' ? [deal('fresh', 's1')] : [], total: p.stage_id === 's1' ? 1 : 0, has_more: false }))
+    await w.setProps({ filters: { unit_id: 'u2' } })
+    await flushPromises()
+    release()
+    await flushPromises()
+    expect(cardsIn(w, 's1')).toEqual(['fresh'])
   })
 })

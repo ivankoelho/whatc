@@ -429,6 +429,16 @@ func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
 	}
 
 	pg := parsePaginationWithDefaults(r, 30, 100)
+	// The boards' "load more" sends before=<opened_at>,<id> of the last deal they received: the next page is the
+	// deals after it in the list order, whatever moved in or out above it meanwhile. Without it, page/limit as always.
+	var cursor *salesListCursor
+	if raw := string(r.RequestCtx.QueryArgs().Peek("before")); raw != "" {
+		c, ok := parseSalesListCursor(raw)
+		if !ok {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid before", nil, "")
+		}
+		cursor = &c
+	}
 	// AssignedUser trimmed to what the card shows (the seller's name), so the
 	// list never ships a user row's other fields.
 	query := a.DB.Model(&models.SalesOpportunity{}).Preload("Contact").
@@ -460,8 +470,22 @@ func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
 	}
 
 	var opportunities []models.SalesOpportunity
-	if err := query.Order("sales_opportunities.opened_at DESC, sales_opportunities.id DESC").Offset(pg.Offset).Limit(pg.Limit).Find(&opportunities).Error; err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list sales opportunities", nil, "")
+	ordered := query.Order("sales_opportunities.opened_at DESC, sales_opportunities.id DESC")
+	var hasMore bool
+	if cursor != nil {
+		// After every filter and the scope above; one extra row tells whether anything follows.
+		if err := ordered.Where("(sales_opportunities.opened_at, sales_opportunities.id) < (?, ?)", cursor.openedAt, cursor.id).
+			Limit(pg.Limit + 1).Find(&opportunities).Error; err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list sales opportunities", nil, "")
+		}
+		if hasMore = len(opportunities) > pg.Limit; hasMore {
+			opportunities = opportunities[:pg.Limit]
+		}
+	} else {
+		if err := ordered.Offset(pg.Offset).Limit(pg.Limit).Find(&opportunities).Error; err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list sales opportunities", nil, "")
+		}
+		hasMore = int64(pg.Offset+len(opportunities)) < total
 	}
 
 	a.enrichOpportunities(orgID, opportunities)
@@ -469,8 +493,31 @@ func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
 	return r.SendEnvelope(map[string]any{
 		"opportunities": opportunities,
 		"total":         total,
-		"has_more":      int64(pg.Offset+len(opportunities)) < total,
+		"has_more":      hasMore,
 	})
+}
+
+// salesListCursor is the position after which the next board page starts: the last deal's opened_at and id.
+type salesListCursor struct {
+	openedAt time.Time
+	id       uuid.UUID
+}
+
+// parseSalesListCursor reads "<RFC 3339 opened_at>,<uuid>", the two fields of a deal as the API sends them.
+func parseSalesListCursor(raw string) (salesListCursor, bool) {
+	at, id, ok := strings.Cut(raw, ",")
+	if !ok {
+		return salesListCursor{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, at)
+	if err != nil {
+		return salesListCursor{}, false
+	}
+	u, err := uuid.Parse(id)
+	if err != nil {
+		return salesListCursor{}, false
+	}
+	return salesListCursor{openedAt: t, id: u}, true
 }
 
 // GetSalesOpportunity returns one opportunity's detail.
