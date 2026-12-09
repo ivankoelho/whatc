@@ -154,9 +154,9 @@ onMounted(fetchPipelines)
   <div class="flex h-full min-h-0 min-w-0 flex-col bg-[#0a0a0b] light:bg-gray-50">
     <PageHeader :title="$t('crmPanel.title')" :description="$t('sales.scope_' + scopeInfo.scope)" :icon="LayoutDashboard" icon-gradient="bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/20">
       <template #actions>
-        <div class="flex flex-wrap items-center justify-end gap-2" role="group" :aria-label="$t('sales.filtersLabel')">
+        <div class="flex flex-wrap items-center justify-end gap-1.5" role="group" :aria-label="$t('sales.filtersLabel')">
           <Select v-if="pipelines.length" :model-value="pipeline?.id" @update:model-value="choosePipeline">
-            <SelectTrigger class="h-9 w-48 text-[13px]" :aria-label="$t('crmDeals.pipeline')">
+            <SelectTrigger class="h-8 w-auto max-w-48 gap-1 px-2.5 text-xs" :aria-label="$t('crmDeals.pipeline')">
               <GitBranch class="mr-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
               <SelectValue />
             </SelectTrigger>
@@ -166,7 +166,7 @@ onMounted(fetchPipelines)
           </Select>
           <template v-if="scopeInfo.scope !== 'own'">
             <Select v-if="scopeInfo.units.length" v-model="unitFilter">
-              <SelectTrigger class="h-9 w-44 text-[13px]" :aria-label="$t('sales.filterStore')">
+              <SelectTrigger class="h-8 w-auto max-w-48 gap-1 px-2.5 text-xs" :aria-label="$t('sales.filterStore')">
                 <Store class="mr-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <SelectValue />
               </SelectTrigger>
@@ -176,7 +176,7 @@ onMounted(fetchPipelines)
               </SelectContent>
             </Select>
             <Select v-model="sellerFilter">
-              <SelectTrigger class="h-9 w-52 text-[13px]" :aria-label="$t('sales.filterSeller')">
+              <SelectTrigger class="h-8 w-auto max-w-48 gap-1 px-2.5 text-xs" :aria-label="$t('sales.filterSeller')">
                 <UserRound class="mr-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <SelectValue />
               </SelectTrigger>
@@ -186,13 +186,16 @@ onMounted(fetchPipelines)
               </SelectContent>
             </Select>
           </template>
-          <DateRangePicker
-            v-model:selected-range="selectedRange"
-            v-model:custom-date-range="customDateRange"
-            v-model:is-date-picker-open="isDatePickerOpen"
-            :format-date-range-display="formatDateRangeDisplay"
-            @apply-custom="applyCustomRange"
-          />
+          <!-- The shared picker has two roots: its buttons are compacted from here, the component stays as is. -->
+          <div class="flex items-center gap-1.5 [&_button]:h-8 [&_button]:text-xs">
+            <DateRangePicker
+              v-model:selected-range="selectedRange"
+              v-model:custom-date-range="customDateRange"
+              v-model:is-date-picker-open="isDatePickerOpen"
+              :format-date-range-display="formatDateRangeDisplay"
+              @apply-custom="applyCustomRange"
+            />
+          </div>
         </div>
       </template>
     </PageHeader>
