@@ -524,4 +524,67 @@ describe('CrmPipelineBoard', () => {
     await flushPromises()
     expect(cardsIn(w, 's1')).toEqual(['fresh'])
   })
+
+  // With the real vuedraggable (the stand-in above cannot show it): Sortable's callbacks in the order a real drop
+  // fires them. An outcome zone whose item rendered a cached static node broke vuedraggable's update
+  // (__draggable_context of null), so the change event was lost: the card vanished and the bands stayed up.
+  describe('outcome zones with the real vuedraggable', () => {
+    function mountReal() {
+      return mount(CrmPipelineBoard, {
+        props: { pipeline, filters: {}, stageTotals: {} },
+        attachTo: document.body,
+        global: {
+          plugins: [i18n],
+          stubs: {
+            SalesOpportunityCard: { props: ['opportunity'], template: '<div data-testid="card">{{ opportunity.id }}</div>' },
+            SalesOpportunityDialog: true,
+            CrmStagePopover: true,
+            DeleteCrmStageDialog: true,
+            PickContactForOpportunityDialog: true,
+            CreateSalesOpportunityDialog: true,
+          },
+        },
+      })
+    }
+    type Sortable = { options: Record<string, (evt: Record<string, unknown>) => void> }
+    const sortableOf = (w: VueWrapper, testid: string) =>
+      (w.findAllComponents({ name: 'draggable' }).find(z => z.attributes('data-testid') === testid)!.vm as unknown as { _sortable: Sortable })._sortable
+
+    async function dropOn(w: VueWrapper, zone: 'drop-won' | 'drop-lost') {
+      const from = sortableOf(w, 'stage-dropzone')
+      const to = sortableOf(w, zone)
+      const item = w.find('[data-stage-id="s1"] [data-testid="card"]').element as HTMLElement
+      from.options.onStart!({ item, oldIndex: 0 })
+      await flushPromises()
+      const target = w.find(`[data-testid="${zone}"]`).element
+      target.appendChild(item) // Sortable has moved the node by the time it reports the drop
+      to.options.onAdd!({ item, newIndex: 0, oldIndex: 0, from: item.parentElement, to: target })
+      from.options.onRemove!({ item, oldIndex: 0, newIndex: 0 })
+      from.options.onEnd!({ item, oldIndex: 0, newIndex: 0 })
+      await flushPromises()
+    }
+
+    for (const [zone, event] of [['drop-won', 'convert'], ['drop-lost', 'lose']] as const) {
+      it(`a drop on ${zone} asks to ${event}, puts the card back and hides the bands, with no request and no error`, async () => {
+        const errors: unknown[] = []
+        const onError = (e: unknown) => errors.push(e)
+        process.on('unhandledRejection', onError)
+        try {
+          const w = mountReal()
+          await flushPromises()
+          expect(w.find('[data-stage-id="s1"]').findAll('[data-testid="card"]').map(c => c.text())).toEqual(['d1'])
+          await dropOn(w, zone)
+          expect(errors).toEqual([])
+          expect(w.emitted(event)?.[0]?.[0]).toMatchObject({ id: 'd1' })
+          expect(w.find('[data-stage-id="s1"]').findAll('[data-testid="card"]').map(c => c.text())).toEqual(['d1'])
+          expect(w.find(`[data-testid="${zone}"]`).findAll('[data-testid="card"]')).toHaveLength(0)
+          expect((w.find('[data-testid="outcome-zones"]').element as HTMLElement).style.display).toBe('none')
+          expect(sales.moveToStage).not.toHaveBeenCalled()
+          w.unmount()
+        } finally {
+          process.off('unhandledRejection', onError)
+        }
+      })
+    }
+  })
 })

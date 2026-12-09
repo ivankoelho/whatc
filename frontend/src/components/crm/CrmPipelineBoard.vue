@@ -493,6 +493,8 @@ defineExpose({ refresh: loadAll })
     </div>
 
     <!-- Ganho / Perdido: only while a card is dragged, big and coloured so the destination is unmistakable. -->
+    <!-- Their #item must stay bound to the deal (:key): a static <span /> is cached by Vue, vuedraggable then finds no
+         element for it, its update throws and the drop's change event is lost (card gone, bands stuck). -->
     <div
       v-show="dragging"
       data-testid="outcome-zones"
@@ -506,7 +508,7 @@ defineExpose({ refresh: loadAll })
         class="crm-outcome pointer-events-auto border-emerald-500 bg-emerald-500/90 text-white"
         @change="onOutcomeDrop('convert', $event)"
       >
-        <template #item><span /></template>
+        <template #item="{ element }"><span :key="element.id" /></template>
         <template #header>
           <span class="flex items-center justify-center gap-2 text-sm font-semibold"><Trophy class="h-4 w-4" aria-hidden="true" />{{ $t('crmDeals.dropWon') }}</span>
         </template>
@@ -519,7 +521,7 @@ defineExpose({ refresh: loadAll })
         class="crm-outcome pointer-events-auto border-rose-500 bg-rose-500/90 text-white"
         @change="onOutcomeDrop('lose', $event)"
       >
-        <template #item><span /></template>
+        <template #item="{ element }"><span :key="element.id" /></template>
         <template #header>
           <span class="flex items-center justify-center gap-2 text-sm font-semibold"><XCircle class="h-4 w-4" aria-hidden="true" />{{ $t('crmDeals.dropLost') }}</span>
         </template>
