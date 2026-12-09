@@ -70,7 +70,9 @@ async function submit() {
     emit('created', data.data)
     emit('update:open', false)
   } catch (e) {
-    toast.error(getErrorMessage(e, t('sales.opportunityCreateFailed')))
+    // 409: the contact's open deal is someone else's and out of the caller's scope (M6); the API says nothing more.
+    const status = (e as { response?: { status?: number } })?.response?.status
+    toast.error(status === 409 ? t('sales.opportunityExistsOtherOwner') : getErrorMessage(e, t('sales.opportunityCreateFailed')))
   } finally {
     isSubmitting.value = false
   }

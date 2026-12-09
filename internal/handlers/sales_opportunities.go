@@ -248,6 +248,13 @@ func (a *App) CreateSalesOpportunity(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create opportunity", nil, "")
 	}
 
+	// The contact's open deal belongs to someone the caller cannot see: a fixed 409 with no data (M6). Checked once,
+	// here, so the pre-check and the unique-index fallback (the race loser) answer the same. The retriggered event stays
+	// on the deal for its owner; it names no one and carries nothing of this request.
+	if existing && !a.canSeeSalesOpportunity(opp, userID, orgID) {
+		return r.SendErrorEnvelope(fasthttp.StatusConflict, "This contact already has an open deal", nil, "")
+	}
+
 	a.DB.Preload("Contact").First(opp, "id = ?", opp.ID)
 	// existing (additive): the contact already had an open deal, returned unchanged. The CRM board uses it to say so
 	// and open that deal instead of showing a "new" card.
@@ -393,8 +400,9 @@ func (a *App) loadAuthorizedSalesOpportunity(r *fastglue.Request, orgID, userID 
 	if err != nil {
 		return nil, errEnvelopeSent
 	}
+	// Out of scope answers exactly like a missing id (findByIDAndOrg's 404): a 403 would confirm the deal exists (M6).
 	if !a.canSeeSalesOpportunity(opp, userID, orgID) {
-		_ = r.SendErrorEnvelope(fasthttp.StatusForbidden, "Insufficient permissions", nil, "")
+		_ = r.SendErrorEnvelope(fasthttp.StatusNotFound, "Sales opportunity not found", nil, "")
 		return nil, errEnvelopeSent
 	}
 	return opp, nil

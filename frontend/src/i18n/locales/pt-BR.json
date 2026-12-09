@@ -4859,6 +4859,7 @@
     "opportunityCreated": "Oportunidade criada",
     "opportunityExists": "Este contato já tem o negócio {number} em aberto",
     "opportunityCreateFailed": "Falha ao criar oportunidade",
+    "opportunityExistsOtherOwner": "Este contato já tem um negócio aberto com outro responsável",
     "conversionRecorded": "Oportunidade marcada como convertida",
     "conversionFailed": "Falha ao marcar como convertida",
     "stagePotencial": "Potencial",

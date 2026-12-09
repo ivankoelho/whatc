@@ -33,6 +33,7 @@ describe('CreateSalesOpportunityDialog', () => {
     sales.create.mockReset()
     toast.success.mockReset()
     toast.info.mockReset()
+    toast.error.mockReset()
   })
 
   it('creates in the given stage (the CRM quick deal)', async () => {
@@ -61,5 +62,15 @@ describe('CreateSalesOpportunityDialog', () => {
     expect(toast.success).not.toHaveBeenCalled()
     expect(toast.info).toHaveBeenCalledWith('Este contato já tem o negócio OPP-7 em aberto')
     expect(w.emitted('created')?.[0][0]).toMatchObject({ id: 'd7', existing: true })
+  })
+
+  it('a 409 (open deal with someone else, M6) says so and opens nothing', async () => {
+    sales.create.mockRejectedValue({ isAxiosError: true, response: { status: 409, data: { message: 'This contact already has an open deal' } } })
+    const w = mountIt('s2')
+    await submit(w)
+    await flushPromises()
+    expect(toast.error).toHaveBeenCalledWith(pt.sales.opportunityExistsOtherOwner)
+    expect(w.emitted('created')).toBeUndefined()
+    expect(w.emitted('update:open')).toBeUndefined()
   })
 })

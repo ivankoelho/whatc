@@ -4870,6 +4870,7 @@
     "opportunityCreated": "Opportunity created",
     "opportunityExists": "This contact already has the open deal {number}",
     "opportunityCreateFailed": "Failed to create opportunity",
+    "opportunityExistsOtherOwner": "This contact already has an open deal with another owner",
     "conversionRecorded": "Opportunity marked as converted",
     "conversionFailed": "Failed to mark as converted",
     "stagePotencial": "Potential",
