@@ -112,6 +112,23 @@ func TestListSalesOpportunities_Search(t *testing.T) {
 	}
 }
 
+// A term with letters is a code (NF, order, deal number), not a phone: its digits must not match phones or CPFs.
+func TestListSalesOpportunities_SearchCodeIsNotAPhone(t *testing.T) {
+	f := newSearchFixture(t)
+	c := testutil.CreateTestContactWith(t, f.app.DB, f.org.ID, testutil.WithPhoneNumber("5511977810000"))
+	require.NoError(t, f.app.DB.Model(c).Update("cpfcnpj", "44104410000").Error)
+	o := models.SalesOpportunity{
+		OrganizationID: f.org.ID, ContactID: c.ID, OpportunityNumber: "OPP-20261209-000099", AssignedUserID: &f.manager.ID,
+		Stage: models.SalesOpportunityStagePotencial, Status: models.SalesOpportunityStatusAberta,
+		OpenedAt: f.opps[0].OpenedAt, StageChangedAt: f.opps[0].OpenedAt,
+	}
+	require.NoError(t, f.app.DB.Create(&o).Error)
+	assert.Equal(t, f.ids(0), f.list(t, f.manager.ID, "NF-7781"))
+	assert.Equal(t, f.ids(1), f.list(t, f.manager.ID, "ped-4410"))
+	// Digits only (with a mask) still search phones and CPFs.
+	assert.Equal(t, []string{o.ID.String()}, f.list(t, f.manager.ID, "(11) 97781"))
+}
+
 // A deal whose contact was deleted is still found by its number.
 func TestListSalesOpportunities_SearchDeletedContact(t *testing.T) {
 	f := newSearchFixture(t)

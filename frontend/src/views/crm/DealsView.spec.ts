@@ -313,6 +313,22 @@ describe('DealsView', () => {
       expect(w.find('[data-testid="search-empty"]').text()).toBe("Nenhum negócio encontrado para 'zzz'")
     })
 
+    it('a new search hides the old "nothing found" until its own count arrives, and on failure too', async () => {
+      sales.summary.mockReturnValue(ok({ abertas: 0, stages: [] }))
+      route.query = reactive({ pipeline: 'p1', q: 'zzz' })
+      const w = mountIt()
+      await flushPromises()
+      expect(w.find('[data-testid="search-empty"]').exists()).toBe(true)
+      sales.summary.mockReturnValue(new Promise(() => {}))
+      route.query.q = 'maria'
+      await flushPromises()
+      expect(w.find('[data-testid="search-empty"]').exists()).toBe(false)
+      sales.summary.mockReturnValue(Promise.reject(new Error('boom')))
+      route.query.q = 'joao'
+      await flushPromises()
+      expect(w.find('[data-testid="search-empty"]').exists()).toBe(false)
+    })
+
     it('no such message without a search, or when something was found', async () => {
       sales.summary.mockReturnValue(ok({ abertas: 0, stages: [] }))
       route.query = reactive({ pipeline: 'p1' })

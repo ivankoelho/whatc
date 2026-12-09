@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -388,7 +389,7 @@ func filterSalesOpportunities(query *gorm.DB, db *gorm.DB, r *fastglue.Request) 
 }
 
 // searchSalesOpportunities is the Negócios search box: the term anywhere in the deal number, NF, order or XProcess
-// order, or in the contact's name; with 3+ digits also in the contact's phone or CPF/CNPJ (stored digits-only, so
+// order, or in the contact's name; a term of 3+ digits and no letters also in the contact's phone or CPF/CNPJ (stored digits-only, so
 // a masked "(11) 98765" or "529.982" still matches). % and _ are literal. The contact may be soft-deleted: the deal
 // is still found by its own fields. Applied after the scope, so it never widens what the caller sees.
 func searchSalesOpportunities(query *gorm.DB, raw string) *gorm.DB {
@@ -402,7 +403,9 @@ func searchSalesOpportunities(query *gorm.DB, raw string) *gorm.DB {
 	like := "%" + escapeLike(term) + "%"
 	contact := "c.profile_name ILIKE ?"
 	args := []any{like, like, like, like, like}
-	if digits := contactutil.NormalizePhone(term); len(digits) >= 3 {
+	// Only a term without letters is a phone or CPF/CNPJ: "NF-7781" is a code, and its digits alone would match
+	// unrelated customers' phones.
+	if digits := contactutil.NormalizePhone(term); len(digits) >= 3 && !strings.ContainsFunc(term, unicode.IsLetter) {
 		contact += " OR c.phone_number LIKE ? OR c.cpfcnpj LIKE ?"
 		args = append(args, "%"+digits+"%", "%"+digits+"%")
 	}

@@ -124,6 +124,11 @@ func (a *App) GetSalesOpportunitiesReport(r *fastglue.Request) error {
 			filters[q.key] = "true"
 		}
 	}
+	// The Negócios search box narrows the rows too (salesListQuery): name it, or a searched export reads as the whole list.
+	search := strings.TrimSpace(param("q"))
+	if search != "" {
+		filters["q"] = search
+	}
 	quickText := strings.Join(quick, ", ")
 	if quickText == "" {
 		quickText = "Nenhum"
@@ -218,12 +223,16 @@ func (a *App) GetSalesOpportunitiesReport(r *fastglue.Request) error {
 	d.y -= 34
 
 	d.section("01", "Filtros", "Os critérios da Lista no momento da exportação")
-	d.grid([]reportCell{
+	filterCells := []reportCell{
 		{"Seleção", selection}, {"Visibilidade", salesScopeLabels[a.salesScope(userID, orgID)]},
 		{"Loja", unit}, {"Vendedor", seller},
 		{"Filtros rápidos", quickText}, {"Referência", ref},
 		{"Gerado por", issuedBy}, {"Gerado em", stamp},
-	})
+	}
+	if search != "" {
+		filterCells = append(filterCells, reportCell{"Busca", search})
+	}
+	d.grid(filterCells)
 	d.section("02", "Resumo", "")
 	parts := []string{}
 	for _, s := range []models.SalesOpportunityStatus{models.SalesOpportunityStatusAberta, models.SalesOpportunityStatusConvertida, models.SalesOpportunityStatusPerdida, models.SalesOpportunityStatusCancelada} {

@@ -82,6 +82,8 @@ function setView(v: 'board' | 'list') {
 const { selectedRange, customDateRange, isDatePickerOpen, dateRange, formatDateRangeDisplay, applyCustomRange: applyRangeBase } =
   useDateRange({ storageKey: 'crm_deals' })
 const summary = ref<SalesSummary | null>(null)
+// The search the summary was counted for: the board's "nothing found" shows only when it is the current one.
+const summaryTerm = ref('')
 const stageTotals = computed(() => Object.fromEntries((summary.value?.stages ?? []).map(s => [s.stage_id, s])))
 
 async function fetchSummary() {
@@ -89,7 +91,10 @@ async function fetchSummary() {
   try {
     const { from, to } = dateRange.value
     const res = await latest('summary', salesOpportunitiesService.summary({ ...filterParams.value, from, to, pipeline_id: pipeline.value.id }))
-    if (res) summary.value = res.data.data
+    if (res) {
+      summary.value = res.data.data
+      summaryTerm.value = filterParams.value.q ?? ''
+    }
   } catch (e) {
     toast.error(getErrorMessage(e, t('crmDeals.loadFailed')))
   }
@@ -287,7 +292,7 @@ onMounted(async () => {
 
     <!-- The board shows open deals only: the summary's open count says whether the search found any. -->
     <p
-      v-if="view === 'board' && filterParams.q && summary?.abertas === 0"
+      v-if="view === 'board' && filterParams.q && summaryTerm === filterParams.q && summary?.abertas === 0"
       data-testid="search-empty"
       class="shrink-0 px-4 pt-3 text-sm text-muted-foreground"
       role="status"
