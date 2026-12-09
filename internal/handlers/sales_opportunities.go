@@ -4,9 +4,11 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/shridarpatil/whatomate/internal/contactutil"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -383,7 +385,33 @@ func filterSalesOpportunities(query *gorm.DB, db *gorm.DB, r *fastglue.Request) 
 	if string(args.Peek("has_meeting")) == "true" {
 		query = query.Where("EXISTS (SELECT 1 FROM ai_appointment_offers m WHERE m.contact_id = sales_opportunities.contact_id AND m.organization_id = sales_opportunities.organization_id AND m.status = ? AND m.booked_start > now() AND m.deleted_at IS NULL)", models.AIAppointmentBooked)
 	}
-	return query
+	return searchSalesOpportunities(query, string(args.Peek("q")))
+}
+
+// searchSalesOpportunities is the Negócios search box: the term anywhere in the deal number, NF, order or XProcess
+// order, or in the contact's name; a term of 3+ digits and no letters also in the contact's phone or CPF/CNPJ (stored digits-only, so
+// a masked "(11) 98765" or "529.982" still matches). % and _ are literal. The contact may be soft-deleted: the deal
+// is still found by its own fields. Applied after the scope, so it never widens what the caller sees.
+func searchSalesOpportunities(query *gorm.DB, raw string) *gorm.DB {
+	term := strings.TrimSpace(raw)
+	if term == "" {
+		return query
+	}
+	if r := []rune(term); len(r) > 100 { // by rune: a byte cut could split a character and break the query
+		term = string(r[:100])
+	}
+	like := "%" + escapeLike(term) + "%"
+	contact := "c.profile_name ILIKE ?"
+	args := []any{like, like, like, like, like}
+	// Only a term without letters is a phone or CPF/CNPJ: "NF-7781" is a code, and its digits alone would match
+	// unrelated customers' phones.
+	if digits := contactutil.NormalizePhone(term); len(digits) >= 3 && !strings.ContainsFunc(term, unicode.IsLetter) {
+		contact += " OR c.phone_number LIKE ? OR c.cpfcnpj LIKE ?"
+		args = append(args, "%"+digits+"%", "%"+digits+"%")
+	}
+	return query.Where(`sales_opportunities.opportunity_number ILIKE ? OR sales_opportunities.invoice_number ILIKE ?
+		OR sales_opportunities.order_number ILIKE ? OR sales_opportunities.xprocess_num_pedido ILIKE ?
+		OR EXISTS (SELECT 1 FROM contacts c WHERE c.id = sales_opportunities.contact_id AND (`+contact+`))`, args...)
 }
 
 // loadAuthorizedSalesOpportunity resolves {id} from the route and applies the

@@ -387,3 +387,21 @@ func TestSalesReport_IsLandscapeWithEachDealOnOneLine(t *testing.T) {
 	assert.Len(t, row.FindAllString(text, -1), 3, "every deal fits on one line")
 	assert.Contains(t, text, "Página 1 de 1", "the compact header leaves room for the table on the first sheet")
 }
+
+// A PDF exported with a search says so, and its audit entry records the term: otherwise a filtered export reads as
+// the whole list.
+func TestSalesReport_SearchIsShownAndAudited(t *testing.T) {
+	f := newReportFixture(t)
+	f.seed(t)
+	status, body, _ := f.report(t, f.manager, map[string]string{"q": "zz-termo"})
+	require.Equal(t, fasthttp.StatusOK, status)
+	text := reportText(t, body)
+	assert.Contains(t, text, "BUSCA zz-termo") // labels are printed in capitals
+	var logs []models.AuditLog
+	require.Eventually(t, func() bool {
+		f.app.DB.Where("organization_id = ? AND resource_type = ?", f.org.ID, "sales_opportunities_report").Find(&logs)
+		return len(logs) == 1
+	}, 5*time.Second, 50*time.Millisecond)
+	raw, _ := json.Marshal(logs[0].Changes)
+	assert.Contains(t, string(raw), `"q":"zz-termo"`)
+}

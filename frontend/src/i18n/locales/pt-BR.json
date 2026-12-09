@@ -32,6 +32,10 @@
     "openDeals": "Negócios em aberto"
   },
   "crmDeals": {
+    "searchPlaceholder": "Buscar por nº, cliente, telefone, CPF/CNPJ, NF, pedido",
+    "searchLabel": "Buscar negócios",
+    "searchClear": "Limpar busca",
+    "searchEmpty": "Nenhum negócio encontrado para '{term}'",
     "exportPdf": "Exportar PDF",
     "exporting": "Gerando PDF…",
     "exportTooLarge": "Mais de 2.000 negócios nesta seleção. Refine os filtros (loja, vendedor, etapa) e exporte de novo.",

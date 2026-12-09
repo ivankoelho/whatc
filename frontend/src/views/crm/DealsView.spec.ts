@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { createI18n } from 'vue-i18n'
@@ -261,5 +261,84 @@ describe('DealsView', () => {
     w = mountIt()
     await flushPromises()
     expect(w.find('[data-testid="crm-calendar-open"]').exists()).toBe(false)
+  })
+
+  describe('search box', () => {
+    const lastQuery = () => replace.mock.calls.at(-1)?.[0]?.query as Record<string, string> | undefined
+    afterEach(() => { vi.useRealTimers() })
+
+    it('typing writes ?q= only after the pause', async () => {
+      route.query = reactive({ pipeline: 'p1' })
+      const w = mountIt()
+      await flushPromises()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      replace.mockClear()
+      await w.find('[data-testid="deals-search"] input').setValue('0021')
+      vi.advanceTimersByTime(299)
+      expect(replace).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(lastQuery()).toEqual(expect.objectContaining({ pipeline: 'p1', q: '0021' }))
+    })
+
+    it('?q= fills the box and reaches the summary; the clear button removes it', async () => {
+      route.query = reactive({ pipeline: 'p1', q: 'maria' })
+      const w = mountIt()
+      await flushPromises()
+      expect((w.find('[data-testid="deals-search"] input').element as HTMLInputElement).value).toBe('maria')
+      expect(sales.summary).toHaveBeenCalledWith(expect.objectContaining({ q: 'maria' }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await w.find('[data-testid="deals-search"] button').trigger('click')
+      vi.advanceTimersByTime(300)
+      expect(lastQuery()).not.toHaveProperty('q')
+    })
+
+    it('follows a URL change from outside (back/forward) without rewriting the URL', async () => {
+      route.query = reactive({ pipeline: 'p1', q: 'old', page: '3' })
+      const w = mountIt()
+      await flushPromises()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      replace.mockClear()
+      route.query.q = 'new'
+      await flushPromises()
+      vi.advanceTimersByTime(300)
+      expect((w.find('[data-testid="deals-search"] input').element as HTMLInputElement).value).toBe('new')
+      expect(replace).not.toHaveBeenCalled()
+    })
+
+    it('on the board, a search with no open deal says so', async () => {
+      sales.summary.mockReturnValue(ok({ abertas: 0, stages: [] }))
+      route.query = reactive({ pipeline: 'p1', q: 'zzz' })
+      const w = mountIt()
+      await flushPromises()
+      expect(w.find('[data-testid="search-empty"]').text()).toBe("Nenhum negócio encontrado para 'zzz'")
+    })
+
+    it('a new search hides the old "nothing found" until its own count arrives, and on failure too', async () => {
+      sales.summary.mockReturnValue(ok({ abertas: 0, stages: [] }))
+      route.query = reactive({ pipeline: 'p1', q: 'zzz' })
+      const w = mountIt()
+      await flushPromises()
+      expect(w.find('[data-testid="search-empty"]').exists()).toBe(true)
+      sales.summary.mockReturnValue(new Promise(() => {}))
+      route.query.q = 'maria'
+      await flushPromises()
+      expect(w.find('[data-testid="search-empty"]').exists()).toBe(false)
+      sales.summary.mockReturnValue(Promise.reject(new Error('boom')))
+      route.query.q = 'joao'
+      await flushPromises()
+      expect(w.find('[data-testid="search-empty"]').exists()).toBe(false)
+    })
+
+    it('no such message without a search, or when something was found', async () => {
+      sales.summary.mockReturnValue(ok({ abertas: 0, stages: [] }))
+      route.query = reactive({ pipeline: 'p1' })
+      const w = mountIt()
+      await flushPromises()
+      expect(w.find('[data-testid="search-empty"]').exists()).toBe(false)
+      sales.summary.mockReturnValue(ok({ abertas: 2, stages: [] }))
+      route.query.q = 'abc'
+      await flushPromises()
+      expect(w.find('[data-testid="search-empty"]').exists()).toBe(false)
+    })
   })
 })
