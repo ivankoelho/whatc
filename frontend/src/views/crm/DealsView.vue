@@ -7,12 +7,12 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PageHeader, DateRangePicker, ConfirmDialog } from '@/components/shared'
-import { SquareKanban, Store, UserRound, X, GitBranch, List, ListFilter } from 'lucide-vue-next'
+import { SquareKanban, Store, UserRound, X, GitBranch, List, ListFilter, CalendarDays } from 'lucide-vue-next'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useDateRange } from '@/composables/useDateRange'
 import { useCrmDealFilters, useLatest, QUICK_FILTERS } from '@/composables/useCrmDealFilters'
-import { crmService, salesOpportunitiesService } from '@/services/api'
+import { crmService, salesOpportunitiesService, nextcloudService } from '@/services/api'
 import type { CRMPipeline, SalesOpportunity, SalesSummary } from '@/services/api'
 import { getErrorMessage } from '@/lib/api-utils'
 import { formatCurrency } from '@/lib/currency'
@@ -22,6 +22,13 @@ import LoseSalesOpportunityDialog from '@/components/sales/LoseSalesOpportunityD
 
 // CRM › Negócios: the pipeline board. The Central de Vendas (/sales/operation) keeps working on the same deals.
 const { t } = useI18n()
+// D4: the office calendar (Nextcloud), exactly as the Central had it: opens in its own tab; no button until an
+// administrator has saved its address.
+const calendarUrl = ref('')
+nextcloudService.getCalendarEmbed().then(res => {
+  const d = res.data as { data?: { url?: string }; url?: string }
+  calendarUrl.value = d.data?.url ?? d.url ?? ''
+}).catch(() => {})
 const route = useRoute()
 const router = useRouter()
 
@@ -183,6 +190,11 @@ onMounted(async () => {
               @apply-custom="applyCustomRange"
             />
           </div>
+          <Button v-if="calendarUrl" as-child variant="outline" size="sm" class="h-8 text-xs">
+            <a :href="calendarUrl" target="_blank" rel="noopener noreferrer" data-testid="crm-calendar-open">
+              <CalendarDays class="mr-1 h-3.5 w-3.5" aria-hidden="true" />{{ $t('sales.tabCalendar') }}
+            </a>
+          </Button>
         </div>
       </template>
     </PageHeader>

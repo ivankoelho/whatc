@@ -16,6 +16,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 import CrmDealsList from './CrmDealsList.vue'
+import { formatDate } from '@/lib/datetime'
 
 const i18n = createI18n({ legacy: false, locale: 'pt-BR', messages: { 'pt-BR': pt } })
 const ok = (data: unknown) => Promise.resolve({ data: { data } })
@@ -192,5 +193,32 @@ describe('CrmDealsList', () => {
     expect(sales.get).toHaveBeenCalledWith('won1')
     expect(replace).toHaveBeenCalledWith({ query: { view: 'list' } })
     expect(w.find('[data-testid="dialog"]').text()).toBe('won1|true')
+  })
+
+  it('D1: closed deals show quantity, realized, conversion source, closing date and the loss reason with its note', async () => {
+    sales.list.mockReturnValue(ok({ opportunities: [
+      deal('w', { status: 'convertida', estimated_quantity: 30, unit_of_measure: 'UN', realized_value: 4800, realized_quantity: 28, conversion_source: 'xprocess', converted_at: '2026-12-05T15:00:00Z' }),
+      deal('l', { status: 'perdida', loss_reason: 'cliente_desistiu', loss_notes: 'Perdeu o interesse', lost_at: '2026-12-06T15:00:00Z' }),
+      deal('c', { status: 'cancelada', cancelled_at: '2026-12-07T15:00:00Z' }),
+      deal('w2', { status: 'convertida', converted_at: '2026-12-05T15:00:00Z' }),
+      deal('o'),
+    ], total: 5, has_more: false }))
+    const w = mountIt()
+    await flushPromises()
+    const rows = w.findAll('[data-testid="row"]')
+    const cell = (r: number, col: string) => rows[r].find(`[data-col="${col}"]`).text().replace(/\s+/g, ' ').trim()
+    expect(cell(0, 'quantity')).toBe('30 UN')
+    expect(cell(0, 'realized')).toBe('R$ 4.800,00 · 28 UN')
+    expect(cell(0, 'conversion_source')).toBe(pt.sales.conversionSourceXProcess)
+    expect(cell(0, 'closed_at')).toBe(formatDate('2026-12-05T15:00:00Z'))
+    expect(cell(1, 'closed_at')).toBe(formatDate('2026-12-06T15:00:00Z'))
+    expect(cell(1, 'loss_reason')).toContain(pt.sales.lossReasonClienteDesistiu)
+    expect(cell(1, 'loss_reason')).toContain('Perdeu o interesse')
+    expect(cell(1, 'realized')).toBe('—')
+    expect(cell(2, 'closed_at')).toBe(formatDate('2026-12-07T15:00:00Z'))
+    expect(cell(3, 'realized')).toBe('—') // converted, nothing realized yet: as on the Central
+    expect(cell(4, 'closed_at')).toBe('—')
+    expect(cell(4, 'loss_reason')).toBe('—')
+    expect(cell(4, 'conversion_source')).toBe('—')
   })
 })

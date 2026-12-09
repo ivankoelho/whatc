@@ -16,6 +16,7 @@ import type { CRMPipeline, SalesOpportunity } from '@/services/api'
 import { getErrorMessage } from '@/lib/api-utils'
 import { formatCurrency } from '@/lib/currency'
 import { formatDate } from '@/lib/datetime'
+import { formatQuantity } from '@/lib/salesUnits'
 import SalesOpportunityDialog from '@/components/sales/SalesOpportunityDialog.vue'
 
 // CRM › Negócios › Lista: every deal of the pipeline, open and closed, paged on the server (50 per page, ordered
@@ -107,7 +108,16 @@ const columns = computed<Column<SalesOpportunity>[]>(() => [
   { key: 'value', label: t('crmDeals.columnValue') },
   { key: 'seller', label: t('crmDeals.columnSeller') },
   { key: 'opened_at', label: t('crmDeals.columnOpenedAt') },
+  // D1: what the Central's list showed for closed deals (all of it comes in each row of the list).
+  { key: 'quantity', label: t('sales.columnQuantity') },
+  { key: 'realized', label: t('sales.columnRealized') },
+  { key: 'conversion_source', label: t('crmDeals.conversionSource') },
+  { key: 'closed_at', label: t('sales.columnClosedDate') },
+  { key: 'loss_reason', label: t('sales.columnLossReason') },
 ])
+// cliente_desistiu -> sales.lossReasonClienteDesistiu (the keys the lose dialog uses)
+const lossReasonKey = (r: string) => 'sales.lossReason' + r.split('_').map(p => p[0].toUpperCase() + p.slice(1)).join('')
+const closedAt = (o: SalesOpportunity) => o.status === 'aberta' ? '—' : formatDate(o.converted_at || o.lost_at || o.cancelled_at || o.stage_changed_at)
 const stageOf = (id: string) => stages.value.find(s => s.id === id)
 
 // Opening a deal: same dialog as the board, with the stage's direcionamento rule.
@@ -232,6 +242,27 @@ defineExpose({ refresh: load })
         </template>
         <template #cell-opened_at="{ item }">
           {{ formatDate(item.opened_at) }}
+        </template>
+        <template #cell-quantity="{ item }">
+          <span class="tabular-nums">{{ formatQuantity(item.estimated_quantity, item.unit_of_measure) }}</span>
+        </template>
+        <template #cell-realized="{ item }">
+          <span v-if="item.status === 'convertida'" class="tabular-nums">{{ formatCurrency(item.realized_value) }}<template v-if="item.realized_quantity != null"> · {{ formatQuantity(item.realized_quantity, item.unit_of_measure) }}</template></span>
+          <span v-else>—</span>
+        </template>
+        <template #cell-conversion_source="{ item }">
+          <span v-if="item.status === 'convertida' && item.conversion_source">{{ $t(item.conversion_source === 'xprocess' ? 'sales.conversionSourceXProcess' : 'sales.conversionSourceManual') }}</span>
+          <span v-else>—</span>
+        </template>
+        <template #cell-closed_at="{ item }">
+          {{ closedAt(item) }}
+        </template>
+        <template #cell-loss_reason="{ item }">
+          <span v-if="item.loss_reason" class="block max-w-56">
+            {{ $t(lossReasonKey(item.loss_reason)) }}
+            <span v-if="item.loss_notes" class="block truncate text-xs text-muted-foreground" :title="item.loss_notes">{{ item.loss_notes }}</span>
+          </span>
+          <span v-else>—</span>
         </template>
       </DataTable>
     </Card>

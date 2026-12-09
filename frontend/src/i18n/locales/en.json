@@ -1,5 +1,8 @@
 {
   "crmPanel": {
+    "lostValue": "Lost value",
+    "lostCount": "{count} lost",
+    "attendancesNote": "Total in scope, no period filter",
     "title": "Dashboard",
     "loadFailed": "Could not load the dashboard.",
     "now": "now",
@@ -29,6 +32,8 @@
     "openDeals": "Open deals"
   },
   "crmDeals": {
+    "conversionSource": "Conversion source",
+    "lossNotes": "Loss note",
     "errors": {
       "nameRequired": "Enter the stage name",
       "nameTooLong": "The stage name can have at most 100 characters",

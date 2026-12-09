@@ -96,10 +96,14 @@ const cards = computed(() => {
     { key: 'open', label: t('crmPanel.open'), when: t('crmPanel.now'), value: String(s?.abertas ?? 0), detail: formatCurrency(s?.valor_prospecto ?? 0) },
     { key: 'converted', label: t('crmPanel.convertedValue'), when: t('crmPanel.inPeriod'), value: formatCurrency(s?.valor_convertido ?? 0),
       detail: t('crmPanel.convertedCount', { count: s?.convertida ?? 0 }) },
+    { key: 'lost', label: t('crmPanel.lostValue'), when: t('crmPanel.inPeriod'), value: formatCurrency(s?.valor_perdido ?? 0),
+      detail: t('crmPanel.lostCount', { count: s?.perdida ?? 0 }) },
     { key: 'realized', label: t('crmPanel.realizedValue'), when: t('crmPanel.soFar'), value: formatCurrency(s?.valor_realizado ?? 0),
       detail: t('crmPanel.reconciliation', { done, total: done + (s?.conciliacao_pendente ?? 0) }) },
     { key: 'conversion', label: t('crmPanel.conversionRate'), when: t('crmPanel.inPeriod'), value: `${(s?.conversion_rate ?? 0).toFixed(1)}%`,
       detail: t('crmPanel.conversionDetail', { won: s?.convertida ?? 0, lost: s?.perdida ?? 0 }) },
+    // D3: the Central's rule: every deal in scope and filters, any status, whatever the period.
+    { key: 'attendances', label: t('sales.statAttendances'), when: '', value: String(s?.total ?? 0), detail: t('crmPanel.attendancesNote') },
     ...(showSLA.value ? [{ key: 'sla', label: t('crmPanel.slaOverdue'), when: t('crmPanel.now'), value: String(s?.sla_overdue ?? 0), detail: '' }] : []),
   ]
 })
@@ -241,7 +245,7 @@ onMounted(fetchPipelines)
         </Popover>
 
         <!-- Cards: each with the period it covers ("agora", "no período", "até agora") -->
-        <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5" data-testid="cards">
+        <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="cards">
           <section v-for="c in cards" :key="c.key" :data-testid="'card-' + c.key" class="rounded-lg border border-border bg-card p-4">
             <h2 class="flex items-baseline justify-between gap-2 text-xs font-medium text-muted-foreground">
               {{ c.label }}<span class="text-[11px] font-normal">{{ c.when }}</span>

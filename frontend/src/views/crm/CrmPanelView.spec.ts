@@ -30,7 +30,7 @@ const stages = [
 ]
 const pipelines = [{ id: 'p1', name: 'Vendas', is_default: true, stages }]
 const summary = {
-  abertas: 4, valor_prospecto: 1500, convertida: 10, perdida: 2, conversion_rate: 83.3333,
+  total: 16, abertas: 4, valor_prospecto: 1500, convertida: 10, perdida: 2, valor_perdido: 800, conversion_rate: 83.3333,
   valor_convertido: 100000, valor_realizado: 72000, conciliados: 7, conciliacao_pendente: 3,
   potencial: 9, sem_direcionamento: 9, sla_overdue: 2,
   stages: [{ stage_id: 's1', count: 3, value: 1000, sla_overdue: 2 }, { stage_id: 's3', count: 1, value: 500, sla_overdue: 0 }],
@@ -169,5 +169,17 @@ describe('CrmPanelView', () => {
       path: '/crm/deals',
       query: { pipeline: 'p1', unit_id: 'u1', ai: 'true', view: 'list', list_filter: 's3' },
     })
+  })
+
+  it('D2 and D3: lost value in the period, and the attendances total with its scope note', async () => {
+    const w = mountIt()
+    await flushPromises()
+    expect(text(w, 'card-lost')).toContain(pt.crmPanel.lostValue)
+    expect(text(w, 'card-lost')).toContain('R$ 800,00')
+    expect(text(w, 'card-lost')).toContain(pt.crmPanel.inPeriod)
+    expect(text(w, 'card-lost')).toContain('2')
+    expect(text(w, 'card-attendances')).toContain(pt.sales.statAttendances)
+    expect(text(w, 'card-attendances')).toContain('16')
+    expect(text(w, 'card-attendances')).toContain(pt.crmPanel.attendancesNote)
   })
 })

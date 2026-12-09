@@ -1,5 +1,8 @@
 {
   "crmPanel": {
+    "lostValue": "Valor perdido",
+    "lostCount": "{count} perdido(s)",
+    "attendancesNote": "Total no escopo, sem filtro de período",
     "title": "Painel",
     "loadFailed": "Não foi possível carregar o painel.",
     "now": "agora",
@@ -29,6 +32,8 @@
     "openDeals": "Negócios em aberto"
   },
   "crmDeals": {
+    "conversionSource": "Origem da conversão",
+    "lossNotes": "Observação da perda",
     "errors": {
       "nameRequired": "Informe o nome da etapa",
       "nameTooLong": "O nome da etapa pode ter no máximo 100 caracteres",
