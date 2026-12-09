@@ -12,15 +12,16 @@ import (
 // need a PDF library; it is not a layout engine.
 
 type pdfDoc struct {
-	pages   [][]string // content-stream lines per page
-	cur     []string
-	y       float64
-	title   string
-	footer  string
-	org     string // when set, pages carry the organization identity and a coloured top rule
-	ref     string // reference code shown in the page header
-	kind    string // what the page header calls the document; empty is the case report
-	pageNum int
+	pages     [][]string // content-stream lines per page
+	cur       []string
+	y         float64
+	title     string
+	footer    string
+	org       string // when set, pages carry the organization identity and a coloured top rule
+	ref       string // reference code shown in the page header
+	kind      string // what the page header calls the document; empty is the case report
+	landscape bool   // A4 deitada (842 x 595); retrato quando false
+	pageNum   int
 }
 
 const (
@@ -42,7 +43,8 @@ func (d *pdfDoc) newPage() {
 	}
 	d.pageNum++
 	d.cur = nil
-	d.y = pdfH - pdfMargin
+	_, h := d.pageSize()
+	d.y = h - pdfMargin
 }
 
 // winAnsi converts UTF-8 to the single-byte encoding the font uses; what it cannot draw becomes "?".
@@ -165,6 +167,7 @@ func (d *pdfDoc) bytes() []byte {
 	obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
 	obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
 	obj("<< /Producer (WhatC) >>")
+	pdfW, pdfH := d.pageSize()
 	for i, lines := range pages {
 		var header string
 		if d.org != "" {
@@ -198,4 +201,25 @@ func (d *pdfDoc) kindLabel() string {
 		return d.kind
 	}
 	return "Relatório de ocorrência"
+}
+
+// pageSize is the page's width and height in points: A4 upright, or lying down for a landscape document.
+func (d *pdfDoc) pageSize() (float64, float64) {
+	if d.landscape {
+		return pdfH, pdfW
+	}
+	return pdfW, pdfH
+}
+
+// setLandscape turns the document to A4 landscape; call it before drawing anything.
+func (d *pdfDoc) setLandscape() {
+	d.landscape = true
+	_, h := d.pageSize()
+	d.y = h - pdfMargin
+}
+
+// contentW is the width between the side margins.
+func (d *pdfDoc) contentW() float64 {
+	w, _ := d.pageSize()
+	return w - 2*pdfMargin
 }

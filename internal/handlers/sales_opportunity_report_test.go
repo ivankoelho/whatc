@@ -163,6 +163,12 @@ func (f reportFixture) listNumbers(t *testing.T, user models.User, params map[st
 // cell that wraps inside its column reads as one phrase.
 func reportText(t *testing.T, pdf []byte) string {
 	t.Helper()
+	return strings.Join(strings.Fields(reportRaw(t, pdf)), " ")
+}
+
+// reportRaw is the PDF's text in drawing order, line breaks kept: a cell that wraps shows as more than one line.
+func reportRaw(t *testing.T, pdf []byte) string {
+	t.Helper()
 	bin, err := exec.LookPath("pdftotext")
 	if err != nil {
 		t.Skip("pdftotext not installed")
@@ -173,7 +179,7 @@ func reportText(t *testing.T, pdf []byte) string {
 	_ = f.Close()
 	out, err := exec.Command(bin, "-q", "-enc", "UTF-8", "-raw", f.Name(), "-").Output()
 	require.NoError(t, err, "the report must open in a PDF reader")
-	return strings.Join(strings.Fields(string(out)), " ")
+	return string(out)
 }
 
 var repNumber = regexp.MustCompile(`REP-\d{2,4}`)
@@ -358,4 +364,26 @@ func TestSalesReport_TheLongestDealNumberStaysOnOneLine(t *testing.T) {
 	f.deal(t, dealSpec{num: "OPP-20261208-000005", owner: &f.seller, stage: f.sP, status: models.SalesOpportunityStatusPerdida, opened: 1, value: 1})
 	_, body, _ := f.report(t, f.manager, nil)
 	assert.Contains(t, strings.Fields(reportText(t, body)), "OPP-20261208-000005")
+}
+
+func TestSalesReport_IsLandscapeWithEachDealOnOneLine(t *testing.T) {
+	f := newReportFixture(t)
+	c := testutil.CreateTestContact(t, f.app.DB, f.org.ID)
+	require.NoError(t, f.app.DB.Model(c).Update("profile_name", "Maria Aparecida Santos").Error)
+	ptr := func(t time.Time) *time.Time { return &t }
+	for i := 0; i < 3; i++ {
+		f.deal(t, dealSpec{num: fmt.Sprintf("OPP-20261208-00000%d", i), owner: &f.seller, stage: f.sP, status: models.SalesOpportunityStatusPerdida,
+			opened: 5, value: 12877456.05, contact: c, edit: func(o *models.SalesOpportunity) {
+				r := models.SalesLossReasonComprouConcorrente
+				o.LossReason, o.LostAt = &r, ptr(day(21))
+			}})
+	}
+	_, body, _ := f.report(t, f.manager, map[string]string{"status": "perdida"})
+	assert.Contains(t, string(body), "/MediaBox [0 0 842 595]", "A4 landscape")
+	assert.NotContains(t, string(body), "/MediaBox [0 0 595 842]")
+	// Number, contact, reason, seller, value and both dates on one text line: no cell wraps.
+	row := regexp.MustCompile(`OPP-20261208-00000\d Maria Aparecida Santos Comprou do concorrente Vendedora Ana R\$ 12\.877\.456,05 05/11/2026 \S 21/11/2026`)
+	text := reportRaw(t, body)
+	assert.Len(t, row.FindAllString(text, -1), 3, "every deal fits on one line")
+	assert.Contains(t, text, "Página 1 de 1", "the compact header leaves room for the table on the first sheet")
 }

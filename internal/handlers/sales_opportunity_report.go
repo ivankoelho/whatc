@@ -206,11 +206,12 @@ func (a *App) GetSalesOpportunitiesReport(r *fastglue.Request) error {
 
 	d := newPDF("Relatório de negócios - "+selection, "Gerado em "+stamp+" por "+issuedBy)
 	d.org, d.ref, d.kind = orgName, ref, "Relatório de negócios"
+	d.setLandscape() // one row per line and fewer sheets: the table has the whole width
 	d.y -= 6
 	d.textAt(repLeft, d.y-14, orgName, 15, true, colInk)
-	d.textRight(repLeft+repWidth, d.y-12, "RELATÓRIO DE NEGÓCIOS", 9, true, colAccent)
+	d.textRight(repLeft+d.contentW(), d.y-12, "RELATÓRIO DE NEGÓCIOS", 9, true, colAccent)
 	d.y -= 26
-	d.hline(repLeft, d.y, repWidth, colLine)
+	d.hline(repLeft, d.y, d.contentW(), colLine)
 	d.y -= 12
 	d.textAt(repLeft, d.y-8, "SELEÇÃO DA LISTA", 7, true, colMuted)
 	d.textAt(repLeft, d.y-24, selection, 17, true, colInk)
@@ -240,7 +241,7 @@ func (a *App) GetSalesOpportunitiesReport(r *fastglue.Request) error {
 	if lostOnly {
 		third = "Motivo da perda"
 	}
-	d.table([]reportCol{{"Nº", 116}, {"Contato", 80}, {third, 75}, {"Responsável", 75}, {"Valor estimado", 76}, {"Aberto – fechado", 77}}, rows)
+	d.table([]reportCol{{"Nº", 116}, {"Contato", 140}, {third, 180}, {"Responsável", 100}, {"Valor estimado", 90}, {"Aberto – fechado", 120}}, rows)
 
 	h := &r.RequestCtx.Response.Header
 	h.Set("Content-Type", "application/pdf")
