@@ -5,7 +5,7 @@ import { defineComponent, reactive } from 'vue'
 import { createI18n } from 'vue-i18n'
 import pt from '@/i18n/locales/pt-BR.json'
 
-const sales = vi.hoisted(() => ({ list: vi.fn(), delete: vi.fn(), get: vi.fn() }))
+const sales = vi.hoisted(() => ({ list: vi.fn(), delete: vi.fn(), get: vi.fn(), report: vi.fn() }))
 vi.mock('@/services/api', () => ({ salesOpportunitiesService: sales }))
 // A reactive route, like vue-router's: replace() swaps the whole query object.
 const state = vi.hoisted(() => ({ route: { query: {} as Record<string, string> } }))
@@ -13,7 +13,8 @@ const replace = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({ useRoute: () => state.route, useRouter: () => ({ replace }) }))
 const auth = vi.hoisted(() => ({ user: { is_super_admin: false } as { is_super_admin?: boolean } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
-vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
+vi.mock('vue-sonner', () => ({ toast: toastMock }))
 
 import CrmDealsList from './CrmDealsList.vue'
 import { formatDate } from '@/lib/datetime'
@@ -222,5 +223,65 @@ describe('CrmDealsList', () => {
     expect(cell(4, 'closed_at')).toBe('—')
     expect(cell(4, 'loss_reason')).toBe('—')
     expect(cell(4, 'conversion_source')).toBe('—')
+  })
+
+  describe('Exportar PDF', () => {
+    const pdf = () => Promise.resolve({ data: new Blob(['%PDF-']), headers: { 'content-disposition': 'attachment; filename="negocios-perdidos-20261209-1000.pdf"' } })
+    let clicked: string[]
+    beforeEach(() => {
+      sales.report.mockReset()
+      toastMock.error.mockReset()
+      clicked = []
+      URL.createObjectURL = vi.fn(() => 'blob:x')
+      URL.revokeObjectURL = vi.fn()
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { clicked.push(this.download) })
+    })
+
+    it('asks the server for every deal of the selection and the screen filters, without the page, and downloads the file', async () => {
+      sales.report.mockReturnValue(pdf())
+      const w = mountIt({ filters: { unit_id: 'u1', task_overdue: 'true' } })
+      await flushPromises()
+      w.findComponent(Select).vm.$emit('update:modelValue', 'perdida')
+      await flushPromises()
+      await w.get('[data-testid="export-pdf"]').trigger('click')
+      await flushPromises()
+      expect(sales.report).toHaveBeenCalledWith({ unit_id: 'u1', task_overdue: 'true', status: 'perdida' })
+      expect(clicked).toEqual(['negocios-perdidos-20261209-1000.pdf'])
+    })
+
+    it('a stage exports the open deals of that stage', async () => {
+      sales.report.mockReturnValue(pdf())
+      const w = mountIt()
+      await flushPromises()
+      w.findComponent(Select).vm.$emit('update:modelValue', 's2')
+      await flushPromises()
+      await w.get('[data-testid="export-pdf"]').trigger('click')
+      await flushPromises()
+      expect(sales.report).toHaveBeenCalledWith({ unit_id: 'u1', stage_id: 's2', status: 'aberta' })
+    })
+
+    it('past the limit it asks to narrow the filters', async () => {
+      sales.report.mockRejectedValue({ response: { status: 413 } })
+      const w = mountIt()
+      await flushPromises()
+      await w.get('[data-testid="export-pdf"]').trigger('click')
+      await flushPromises()
+      expect(toastMock.error).toHaveBeenCalledWith(pt.crmDeals.exportTooLarge)
+      expect(clicked).toEqual([])
+    })
+
+    it('the button is disabled while the report is generated', async () => {
+      let resolve!: (v: unknown) => void
+      sales.report.mockReturnValue(new Promise(r => { resolve = r }))
+      const w = mountIt()
+      await flushPromises()
+      await w.get('[data-testid="export-pdf"]').trigger('click')
+      expect(w.get('[data-testid="export-pdf"]').attributes('disabled')).toBeDefined()
+      await w.get('[data-testid="export-pdf"]').trigger('click')
+      expect(sales.report).toHaveBeenCalledTimes(1)
+      resolve({ data: new Blob(), headers: {} })
+      await flushPromises()
+      expect(w.get('[data-testid="export-pdf"]').attributes('disabled')).toBeUndefined()
+    })
   })
 })

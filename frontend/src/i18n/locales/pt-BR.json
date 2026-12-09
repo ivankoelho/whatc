@@ -32,6 +32,11 @@
     "openDeals": "Negócios em aberto"
   },
   "crmDeals": {
+    "exportPdf": "Exportar PDF",
+    "exporting": "Gerando PDF…",
+    "exportTooLarge": "Mais de 2.000 negócios nesta seleção. Refine os filtros (loja, vendedor, etapa) e exporte de novo.",
+    "exportForbidden": "Você não tem permissão para exportar negócios.",
+    "exportFailed": "Não foi possível gerar o PDF.",
     "conversionSource": "Origem da conversão",
     "lossNotes": "Observação da perda",
     "errors": {

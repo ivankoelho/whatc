@@ -420,6 +420,37 @@ func (a *App) canSeeSalesOpportunity(opp *models.SalesOpportunity, userID, orgID
 	}
 }
 
+// salesListQuery is the Lista's criteria, shared by the list and its PDF report so both always hold the same
+// deals: this organization, the caller's scope (from the server, never from the request), the screen filters
+// (seller, store, quick filters) and the selection (stage, situation, contact). Contact and seller name are
+// preloaded, the seller trimmed to what the screens show. A non-empty second value is a 400 message.
+func (a *App) salesListQuery(r *fastglue.Request, orgID, userID uuid.UUID) (*gorm.DB, string) {
+	query := a.DB.Model(&models.SalesOpportunity{}).Preload("Contact").
+		Preload("AssignedUser", func(db *gorm.DB) *gorm.DB { return db.Select("id", "full_name") }).
+		Where("sales_opportunities.organization_id = ?", orgID)
+	query = a.visibleSalesOpportunities(query, userID, orgID)
+	query = filterSalesOpportunities(query, a.DB, r)
+
+	args := r.RequestCtx.QueryArgs()
+	if stage := string(args.Peek("stage")); stage != "" {
+		query = query.Where("sales_opportunities.stage = ?", stage)
+	}
+	if raw := string(args.Peek("stage_id")); raw != "" {
+		stageID, err := uuid.Parse(raw)
+		if err != nil {
+			return nil, "Invalid stage_id"
+		}
+		query = query.Where("sales_opportunities.stage_id = ?", stageID)
+	}
+	if status := string(args.Peek("status")); status != "" {
+		query = query.Where("sales_opportunities.status = ?", status)
+	}
+	if contactID := string(args.Peek("contact_id")); contactID != "" {
+		query = query.Where("sales_opportunities.contact_id = ?", contactID)
+	}
+	return query, ""
+}
+
 // ListSalesOpportunities lists opportunities visible to the caller, optionally
 // filtered by stage, status, contact, seller or store.
 func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
@@ -439,29 +470,9 @@ func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
 		}
 		cursor = &c
 	}
-	// AssignedUser trimmed to what the card shows (the seller's name), so the
-	// list never ships a user row's other fields.
-	query := a.DB.Model(&models.SalesOpportunity{}).Preload("Contact").
-		Preload("AssignedUser", func(db *gorm.DB) *gorm.DB { return db.Select("id", "full_name") }).
-		Where("sales_opportunities.organization_id = ?", orgID)
-	query = a.visibleSalesOpportunities(query, userID, orgID)
-	query = filterSalesOpportunities(query, a.DB, r)
-
-	if stage := string(r.RequestCtx.QueryArgs().Peek("stage")); stage != "" {
-		query = query.Where("sales_opportunities.stage = ?", stage)
-	}
-	if raw := string(r.RequestCtx.QueryArgs().Peek("stage_id")); raw != "" {
-		stageID, err := uuid.Parse(raw)
-		if err != nil {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid stage_id", nil, "")
-		}
-		query = query.Where("sales_opportunities.stage_id = ?", stageID)
-	}
-	if status := string(r.RequestCtx.QueryArgs().Peek("status")); status != "" {
-		query = query.Where("sales_opportunities.status = ?", status)
-	}
-	if contactID := string(r.RequestCtx.QueryArgs().Peek("contact_id")); contactID != "" {
-		query = query.Where("sales_opportunities.contact_id = ?", contactID)
+	query, bad := a.salesListQuery(r, orgID, userID)
+	if bad != "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, bad, nil, "")
 	}
 
 	var total int64

@@ -2109,6 +2109,9 @@ export const salesOpportunitiesService = {
     api.get<ApiEnvelope<{ targets: { id: string; name: string; unit_id?: string; unit_name?: string }[] }>>('/occurrences/forward-targets'),
   summary: (params?: Record<string, string>) =>
     api.get<ApiEnvelope<SalesSummary>>('/sales-opportunities/summary', { params }),
+  /** The Lista's PDF report: every deal of the selection and the screen filters (the list's params, no page). */
+  report: (params?: Record<string, string>) =>
+    api.get<Blob>('/sales-opportunities/report', { params, responseType: 'blob' }),
   scope: () => api.get<ApiEnvelope<SalesScopeInfo>>('/sales-opportunities/scope'),
   create: (data: { contact_id: string; interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string; stage_id?: string }) =>
     // existing: the contact already had an open deal, returned unchanged (no new deal, stage kept).

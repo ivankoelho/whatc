@@ -32,6 +32,11 @@
     "openDeals": "Open deals"
   },
   "crmDeals": {
+    "exportPdf": "Export PDF",
+    "exporting": "Generating PDF…",
+    "exportTooLarge": "More than 2,000 deals in this selection. Narrow the filters (store, seller, stage) and export again.",
+    "exportForbidden": "You are not allowed to export deals.",
+    "exportFailed": "Could not generate the PDF.",
     "conversionSource": "Conversion source",
     "lossNotes": "Loss note",
     "errors": {

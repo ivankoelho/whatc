@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { Trash2, SquareKanban } from 'lucide-vue-next'
+import { Trash2, SquareKanban, FileDown } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -76,6 +76,31 @@ const items = ref<SalesOpportunity[]>([])
 const total = ref(0)
 const loading = ref(false)
 const latest = useLatest()
+
+// Exportar PDF: the server builds the report from the same selection and screen filters, every deal (not
+// only this page), scoped to the caller. The file name comes from the server.
+const exporting = ref(false)
+async function exportPdf() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const res = await salesOpportunitiesService.report({ ...props.filters, ...selectorParams(listFilter.value) })
+    const cd = (res.headers?.['content-disposition'] as string | undefined) ?? ''
+    const url = URL.createObjectURL(res.data as Blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = /filename="?([^";]+)"?/.exec(cd)?.[1] ?? 'negocios.pdf'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  } catch (err) {
+    const status = (err as { response?: { status?: number } }).response?.status
+    toast.error(t(status === 413 ? 'crmDeals.exportTooLarge' : status === 403 ? 'crmDeals.exportForbidden' : 'crmDeals.exportFailed'))
+  } finally {
+    exporting.value = false
+  }
+}
 
 async function load() {
   loading.value = true
@@ -181,6 +206,10 @@ defineExpose({ refresh: load })
         <Button v-if="isSuperAdmin && selectedIds.size > 0" variant="destructive" size="sm" data-testid="bulk-delete" @click="bulkOpen = true">
           <Trash2 class="mr-2 h-4 w-4" aria-hidden="true" />
           {{ $t('crmDeals.deleteSelected', { count: selectedIds.size }) }}
+        </Button>
+        <Button variant="outline" size="sm" class="h-9" data-testid="export-pdf" :disabled="exporting" @click="exportPdf">
+          <FileDown class="mr-2 h-4 w-4" aria-hidden="true" />
+          {{ exporting ? $t('crmDeals.exporting') : $t('crmDeals.exportPdf') }}
         </Button>
         <Select v-model="listFilter">
           <SelectTrigger class="h-9 w-52 text-[13px]" :aria-label="$t('crmDeals.listFilterLabel')">
