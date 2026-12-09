@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -51,6 +52,69 @@ func (q *crmStageRequest) validate() string {
 		return "sla_days must be between 1 and 365"
 	}
 	return ""
+}
+
+// crmStagePatch is the body of PUT /api/crm/stages/:id: any subset of the fields (M3). Absent means "keep".
+type crmStagePatch struct {
+	Name                   optionalJSON[string] `json:"name"`
+	Color                  optionalJSON[string] `json:"color"`
+	RequiresDirecionamento optionalJSON[bool]   `json:"requires_direcionamento"`
+	SLADays                optionalJSON[int]    `json:"sla_days"` // null = no SLA
+}
+
+// optionalJSON tells an absent field (Set false) from null (Set true, Value nil) and from a value.
+type optionalJSON[T any] struct {
+	Set   bool
+	Value *T
+}
+
+func (o *optionalJSON[T]) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	if string(b) == "null" {
+		o.Value = nil
+		return nil
+	}
+	return json.Unmarshal(b, &o.Value)
+}
+
+// columns validates what was sent and returns exactly those columns for the UPDATE. Only sla_days may be null.
+func (p *crmStagePatch) columns() (map[string]any, string) {
+	cols := map[string]any{}
+	if p.Name.Set {
+		if p.Name.Value == nil {
+			return nil, "name is required"
+		}
+		name := strings.TrimSpace(*p.Name.Value)
+		switch {
+		case name == "":
+			return nil, "name is required"
+		case utf8.RuneCountInString(name) > 100:
+			return nil, "name must have at most 100 characters"
+		}
+		cols["name"] = name
+	}
+	if p.Color.Set {
+		if p.Color.Value == nil || !stageColorRe.MatchString(*p.Color.Value) {
+			return nil, "color must be #RRGGBB"
+		}
+		cols["color"] = *p.Color.Value
+	}
+	if p.RequiresDirecionamento.Set {
+		if p.RequiresDirecionamento.Value == nil {
+			return nil, "requires_direcionamento must be true or false"
+		}
+		cols["requires_direcionamento"] = *p.RequiresDirecionamento.Value
+	}
+	if p.SLADays.Set {
+		if v := p.SLADays.Value; v != nil && (*v < 1 || *v > 365) {
+			return nil, "sla_days must be between 1 and 365"
+		}
+		cols["sla_days"] = p.SLADays.Value
+	}
+	if len(cols) == 0 {
+		return nil, "nothing to update: send name, color, requires_direcionamento or sla_days"
+	}
+	return cols, ""
 }
 
 // ListCRMPipelines returns the organization's pipelines with their live stages in board order.
@@ -146,8 +210,10 @@ func (a *App) CreateCRMStage(r *fastglue.Request) error {
 	return r.SendEnvelope(stage)
 }
 
-// UpdateCRMStage renames, recolors and sets the stage rules (requires_direcionamento, sla_days).
-// Position changes go through the order endpoint. Past events keep their name snapshot.
+// UpdateCRMStage renames, recolors and sets the stage rules (requires_direcionamento, sla_days), any subset of them
+// (M3): the UPDATE names only the columns sent, so two admins editing different fields never undo each other; on the
+// same field the last write wins and both are audited. Position changes go through the order endpoint. Past events
+// keep their name snapshot.
 func (a *App) UpdateCRMStage(r *fastglue.Request) error {
 	orgID, userID, err := a.requireAuth(r, models.ResourceCRMStages, models.ActionWrite)
 	if err != nil {
@@ -160,42 +226,41 @@ func (a *App) UpdateCRMStage(r *fastglue.Request) error {
 	if _, err := findByIDAndOrg[models.CRMStage](a.DB, r, stageID, orgID, "Stage"); err != nil {
 		return nil
 	}
-	var req crmStageRequest
+	var req crmStagePatch
 	if err := a.decodeRequest(r, &req); err != nil {
 		return nil
 	}
-	if msg := req.validate(); msg != "" {
+	cols, msg := req.columns()
+	if msg != "" {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, msg, nil, "")
 	}
 
-	var after models.CRMStage
 	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		// The lock serializes writers on this stage; the read is only for the audit (old values, and skipping what
+		// did not change). The stage is never saved whole.
 		var before models.CRMStage
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id = ? AND organization_id = ?", stageID, orgID).First(&before).Error; err != nil {
 			return err
 		}
-		after = before
-		after.Name, after.Color, after.RequiresDirecionamento, after.SLADays = req.Name, req.Color, req.RequiresDirecionamento, req.SLADays
-		// Field by field: audit.ComputeChanges walks only the new JSON, so clearing sla_days (omitempty) would vanish.
+		old := map[string]any{"name": before.Name, "color": before.Color,
+			"requires_direcionamento": before.RequiresDirecionamento, "sla_days": before.SLADays}
 		var changes []map[string]any
-		field := func(name string, old, new any, differ bool) {
-			if differ {
-				changes = append(changes, map[string]any{"field": name, "old_value": old, "new_value": new})
+		for _, field := range []string{"name", "color", "requires_direcionamento", "sla_days"} {
+			v, sent := cols[field]
+			if !sent {
+				continue
 			}
+			if sameStageValue(old[field], v) {
+				delete(cols, field)
+				continue
+			}
+			changes = append(changes, map[string]any{"field": field, "old_value": old[field], "new_value": v})
 		}
-		field("name", before.Name, after.Name, before.Name != after.Name)
-		field("color", before.Color, after.Color, before.Color != after.Color)
-		field("requires_direcionamento", before.RequiresDirecionamento, after.RequiresDirecionamento,
-			before.RequiresDirecionamento != after.RequiresDirecionamento)
-		field("sla_days", before.SLADays, after.SLADays, (before.SLADays == nil) != (after.SLADays == nil) ||
-			(before.SLADays != nil && *before.SLADays != *after.SLADays))
 		if len(changes) == 0 {
 			return nil
 		}
-		if err := tx.Model(&models.CRMStage{}).Where("id = ?", stageID).Updates(map[string]any{
-			"name": req.Name, "color": req.Color, "requires_direcionamento": req.RequiresDirecionamento, "sla_days": req.SLADays,
-		}).Error; err != nil {
+		if err := tx.Model(&models.CRMStage{}).Where("id = ?", stageID).Updates(cols).Error; err != nil {
 			return err
 		}
 		return audit.LogAuditTx(tx, orgID, userID, audit.GetUserName(tx, userID), crmStageAuditType, stageID,
@@ -204,7 +269,21 @@ func (a *App) UpdateCRMStage(r *fastglue.Request) error {
 	if err != nil {
 		return a.stageWriteError(r, err, "Failed to update stage")
 	}
+	// Re-read after the commit: the answer also shows what another admin saved meanwhile.
+	var after models.CRMStage
+	if err := a.DB.First(&after, "id = ?", stageID).Error; err != nil {
+		return a.stageWriteError(r, err, "Failed to update stage")
+	}
 	return r.SendEnvelope(after)
+}
+
+// sameStageValue compares an old stage field with the value sent; sla_days is *int on both sides (nil = no SLA).
+func sameStageValue(old, sent any) bool {
+	if o, ok := old.(*int); ok {
+		n := sent.(*int)
+		return (o == nil) == (n == nil) && (o == nil || *o == *n)
+	}
+	return old == sent
 }
 
 type reorderCRMStagesRequest struct {

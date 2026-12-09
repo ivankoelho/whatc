@@ -202,10 +202,6 @@ function onOutcomeDrop(kind: 'convert' | 'lose', evt: { added?: { element: Sales
 // --- Stages (crm.stages) -----------------------------------------------------------------------------------------
 // Every change goes to the server, which validates, audits and keeps the SLA/legacy rules; then the screen reloads
 // the pipeline (reload), so the board always shows the stages as saved.
-function stageInput(stage: CRMStage, name = stage.name) {
-  return { name, color: stage.color, requires_direcionamento: stage.requires_direcionamento, sla_days: stage.sla_days ?? null }
-}
-
 // Rename: click the name, Enter (or leaving the field) saves, Esc cancels.
 const renaming = ref<string | null>(null)
 const renameValue = ref('')
@@ -220,7 +216,7 @@ async function saveRename(stage: CRMStage) {
   const name = renameValue.value.trim()
   if (!name || name === stage.name) return
   try {
-    await crmService.updateStage(stage.id, stageInput(stage, name))
+    await crmService.updateStage(stage.id, { name }) // only the name: another admin's SLA or colour stays (M3)
     emit('reload')
   } catch (e) {
     toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))

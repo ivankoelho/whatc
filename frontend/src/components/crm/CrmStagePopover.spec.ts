@@ -32,7 +32,7 @@ describe('CrmStagePopover', () => {
     features.get.mockReturnValue(ok({ xprocess: false, direcionamento: true, sla: true }))
   })
 
-  it('saves colour, direcionamento and SLA with the name kept; an empty SLA is sent as null', async () => {
+  it('sends only the fields changed (M3); an empty SLA is sent as null', async () => {
     crm.updateStage.mockReturnValue(ok({ ...stage, sla_days: undefined }))
     const w = mountIt()
     await flushPromises()
@@ -42,8 +42,28 @@ describe('CrmStagePopover', () => {
     await w.find('[data-testid="stage-sla"]').setValue('')
     await w.find('[data-testid="stage-save"]').trigger('click')
     await flushPromises()
-    expect(crm.updateStage).toHaveBeenCalledWith('s1', { name: 'Direcionada', color: '#10b981', requires_direcionamento: false, sla_days: null })
+    expect(crm.updateStage).toHaveBeenCalledWith('s1', { color: '#10b981', requires_direcionamento: false, sla_days: null })
     expect(w.emitted('saved')).toHaveLength(1)
+  })
+
+  it('changing only the colour sends only the colour', async () => {
+    crm.updateStage.mockReturnValue(ok({ ...stage, color: '#10b981' }))
+    const w = mountIt()
+    await flushPromises()
+    await w.find('[data-testid="stage-color"]').setValue('#10b981')
+    await w.find('[data-testid="stage-save"]').trigger('click')
+    await flushPromises()
+    expect(crm.updateStage).toHaveBeenCalledWith('s1', { color: '#10b981' })
+  })
+
+  it('saving with nothing changed calls nothing', async () => {
+    const w = mountIt()
+    await flushPromises()
+    await w.find('[data-testid="stage-sla"]').setValue('3') // same value retyped
+    await w.find('[data-testid="stage-save"]').trigger('click')
+    await flushPromises()
+    expect(crm.updateStage).not.toHaveBeenCalled()
+    expect(w.emitted('saved')).toBeUndefined()
   })
 
   it('warns when the organization has SLA or direcionamento turned off', async () => {

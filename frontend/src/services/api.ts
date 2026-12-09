@@ -2154,7 +2154,7 @@ export interface CRMPipeline {
   stages: CRMStage[]
 }
 
-/** Body of create/update: update replaces all of these; position is create-only (omitted = last). */
+/** Body of create; position is optional (omitted = last). */
 export interface CRMStageInput {
   name: string
   color: string
@@ -2163,11 +2163,15 @@ export interface CRMStageInput {
   position?: number
 }
 
+/** Body of update: any subset of these (at least one). */
+export type CRMStagePatch = Partial<Pick<CRMStageInput, 'name' | 'color' | 'requires_direcionamento' | 'sla_days'>>
+
 export const crmService = {
   pipelines: () => api.get<ApiEnvelope<{ pipelines: CRMPipeline[] }>>('/crm/pipelines'),
   createStage: (pipelineId: string, data: CRMStageInput) =>
     api.post<ApiEnvelope<CRMStage>>(`/crm/pipelines/${pipelineId}/stages`, data),
-  updateStage: (id: string, data: CRMStageInput) => api.put<ApiEnvelope<CRMStage>>(`/crm/stages/${id}`, data),
+  /** Send only what changed (M3): an absent field is kept, sla_days null clears the SLA. */
+  updateStage: (id: string, data: CRMStagePatch) => api.put<ApiEnvelope<CRMStage>>(`/crm/stages/${id}`, data),
   /** ids: every live stage of the pipeline, in the new order. */
   reorderStages: (pipelineId: string, ids: string[]) =>
     api.put<ApiEnvelope<{ ids: string[] }>>(`/crm/pipelines/${pipelineId}/stages/order`, { ids }),

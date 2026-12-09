@@ -228,7 +228,6 @@ describe('CrmPipelineBoard', () => {
   })
 
   // --- Stages --------------------------------------------------------------------------------------------------
-  const body = (name: string) => ({ name, color: '#0ea5e9', requires_direcionamento: false, sla_days: null })
 
   it('the "+" after a column creates the stage at that position, then reloads the pipeline', async () => {
     crm.createStage.mockReturnValue(ok({}))
@@ -256,7 +255,7 @@ describe('CrmPipelineBoard', () => {
     expect(crm.createStage).not.toHaveBeenCalled()
   })
 
-  it('clicking the name renames it with updateStage (the other fields kept); Esc cancels', async () => {
+  it('clicking the name renames it with updateStage, sending only the name (M3); Esc cancels', async () => {
     crm.updateStage.mockReturnValue(ok({}))
     const w = mountIt()
     await flushPromises()
@@ -276,7 +275,7 @@ describe('CrmPipelineBoard', () => {
     await input.trigger('blur') // the field goes away after Enter: no second save
     await flushPromises()
     expect(crm.updateStage).toHaveBeenCalledTimes(1)
-    expect(crm.updateStage).toHaveBeenCalledWith('s2', body('Proposta'))
+    expect(crm.updateStage).toHaveBeenCalledWith('s2', { name: 'Proposta' })
     expect(w.emitted('reload')).toHaveLength(1)
   })
 
