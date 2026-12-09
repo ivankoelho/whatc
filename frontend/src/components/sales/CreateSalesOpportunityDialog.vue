@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { SALES_UNITS, parseDecimalInput } from '@/lib/salesUnits'
+import { SALES_UNITS, parseDecimalInput, unitAbbr } from '@/lib/salesUnits'
 import MoneyInput from '@/components/sales/MoneyInput.vue'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { salesOpportunitiesService } from '@/services/api'
@@ -15,7 +15,8 @@ import type { SalesOpportunity } from '@/services/api'
 import { getErrorMessage } from '@/lib/api-utils'
 import { Loader2 } from 'lucide-vue-next'
 
-const props = defineProps<{ open: boolean; contactId: string }>()
+// stageId: the CRM board's quick deal opens it straight in that column's stage.
+const props = defineProps<{ open: boolean; contactId: string; stageId?: string }>()
 const emit = defineEmits<{ 'update:open': [value: boolean]; created: [opportunity: SalesOpportunity] }>()
 
 const { t } = useI18n()
@@ -61,12 +62,17 @@ async function submit() {
       estimated_value: value,
       estimated_quantity: quantity,
       unit_of_measure: unit.value === NONE ? undefined : unit.value,
+      stage_id: props.stageId,
     })
-    toast.success(t('sales.opportunityCreated'))
+    // One open deal per contact: when the contact already has one, it comes back unchanged and we say so.
+    if (data.data.existing) toast.info(t('sales.opportunityExists', { number: data.data.opportunity_number }))
+    else toast.success(t('sales.opportunityCreated'))
     emit('created', data.data)
     emit('update:open', false)
   } catch (e) {
-    toast.error(getErrorMessage(e, t('sales.opportunityCreateFailed')))
+    // 409: the contact's open deal is someone else's and out of the caller's scope (M6); the API says nothing more.
+    const status = (e as { response?: { status?: number } })?.response?.status
+    toast.error(status === 409 ? t('sales.opportunityExistsOtherOwner') : getErrorMessage(e, t('sales.opportunityCreateFailed')))
   } finally {
     isSubmitting.value = false
   }
@@ -100,7 +106,7 @@ async function submit() {
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem :value="NONE">{{ $t('sales.unitNone') }}</SelectItem>
-                <SelectItem v-for="u in SALES_UNITS" :key="u" :value="u">{{ $t('sales.units.' + u) }}</SelectItem>
+                <SelectItem v-for="u in SALES_UNITS" :key="u" :value="u"><span class="font-medium">{{ unitAbbr(u) }}</span><template #description>{{ $t('sales.units.' + u) }}</template></SelectItem>
               </SelectContent>
             </Select>
           </div>

@@ -106,7 +106,7 @@ const (
 	SalesOpportunityEventRetriggered           SalesOpportunityEventType = "retriggered"
 	// XProcessLinked: the discovery job linked an X2 order to an already converted
 	// opportunity (the link row says why).
-	SalesOpportunityEventXProcessLinked        SalesOpportunityEventType = "xprocess_linked"
+	SalesOpportunityEventXProcessLinked SalesOpportunityEventType = "xprocess_linked"
 )
 
 type SalesOpportunityEventSource string
@@ -115,6 +115,8 @@ const (
 	SalesOpportunityEventSourceManual   SalesOpportunityEventSource = "manual"
 	SalesOpportunityEventSourceXProcess SalesOpportunityEventSource = "xprocess"
 	SalesOpportunityEventSourceSystem   SalesOpportunityEventSource = "system"
+	// A deal moved because its stage was deleted (CRM etapa 4).
+	SalesOpportunityEventSourceStageDeleted SalesOpportunityEventSource = "stage_deleted"
 )
 
 // SalesOpportunity is the funnel entry created automatically when a customer
@@ -137,11 +139,14 @@ type SalesOpportunity struct {
 	// later never moves this opportunity (spec §3).
 	AssignedUserID *uuid.UUID `gorm:"type:uuid;index" json:"assigned_user_id,omitempty"`
 
-	Stage  SalesOpportunityStage  `gorm:"size:20;not null;default:'potencial'" json:"stage"`
-	Status SalesOpportunityStatus `gorm:"size:20;not null;default:'aberta'" json:"status"`
+	Stage SalesOpportunityStage `gorm:"size:20;not null;default:'potencial'" json:"stage"`
+	// StageID is the CRM pipeline stage (crm_stages). The sales handlers write it together with Stage
+	// (CRM etapa 3); a DB trigger still keeps it in step for any path that writes only the enum.
+	StageID *uuid.UUID             `gorm:"type:uuid;index" json:"stage_id,omitempty"`
+	Status  SalesOpportunityStatus `gorm:"size:20;not null;default:'aberta'" json:"status"`
 
-	Interest          string   `gorm:"type:text" json:"interest,omitempty"`
-	EstimatedValue    *float64 `gorm:"type:numeric" json:"estimated_value,omitempty"`
+	Interest       string   `gorm:"type:text" json:"interest,omitempty"`
+	EstimatedValue *float64 `gorm:"type:numeric" json:"estimated_value,omitempty"`
 	// Quantities are numeric(14,3): metres, m² and kg are fractional. 3 decimals is
 	// the stored precision, and handlers reject finer input instead of rounding it.
 	// estimated_* is the commercial expectation; realized_* is what actually
@@ -171,6 +176,12 @@ type SalesOpportunity struct {
 	// User.XProcessSellerCode already carries an explicit column tag; match
 	// it here instead of letting AutoMigrate create yet another
 	// differently-named column for the same "xprocess" concept.
+	// InvoiceNumber (NF) and OrderNumber are typed by the agent on a converted
+	// sale, both optional. OrderNumber is free text, separate from
+	// XProcessNumPedido, which only mirrors the X2 link.
+	InvoiceNumber string `gorm:"size:60" json:"invoice_number,omitempty"`
+	OrderNumber   string `gorm:"size:60" json:"order_number,omitempty"`
+
 	XProcessNumPedido *string `gorm:"column:xprocess_num_pedido;size:20" json:"xprocess_num_pedido,omitempty"`
 	XProcessDocumento *string `gorm:"column:xprocess_documento;size:14" json:"xprocess_documento,omitempty"`
 
@@ -217,13 +228,20 @@ func (SalesOpportunity) TableName() string { return "sales_opportunities" }
 
 type SalesOpportunityEvent struct {
 	BaseModel
-	OrganizationID     uuid.UUID                   `gorm:"type:uuid;index;not null" json:"organization_id"`
-	SalesOpportunityID uuid.UUID                   `gorm:"type:uuid;index;not null" json:"sales_opportunity_id"`
-	Type               SalesOpportunityEventType   `gorm:"size:30;not null" json:"type"`
-	FromStage          *SalesOpportunityStage      `gorm:"size:20" json:"from_stage,omitempty"`
-	ToStage            *SalesOpportunityStage      `gorm:"size:20" json:"to_stage,omitempty"`
-	Source             SalesOpportunityEventSource `gorm:"size:20;not null" json:"source"`
-	CreatedByID        *uuid.UUID                  `gorm:"type:uuid" json:"created_by_id,omitempty"` // nil = system
+	OrganizationID     uuid.UUID                 `gorm:"type:uuid;index;not null" json:"organization_id"`
+	SalesOpportunityID uuid.UUID                 `gorm:"type:uuid;index;not null" json:"sales_opportunity_id"`
+	Type               SalesOpportunityEventType `gorm:"size:30;not null" json:"type"`
+	FromStage          *SalesOpportunityStage    `gorm:"size:20" json:"from_stage,omitempty"`
+	ToStage            *SalesOpportunityStage    `gorm:"size:20" json:"to_stage,omitempty"`
+	// CRM stage ids and the stage name at the time of the event: renaming or deleting a
+	// stage never rewrites history. A DB trigger fills the ids from the legacy fields when absent, and the
+	// names from the ids.
+	FromStageID   *uuid.UUID                  `gorm:"type:uuid" json:"from_stage_id,omitempty"`
+	ToStageID     *uuid.UUID                  `gorm:"type:uuid" json:"to_stage_id,omitempty"`
+	FromStageName *string                     `gorm:"size:100" json:"from_stage_name,omitempty"`
+	ToStageName   *string                     `gorm:"size:100" json:"to_stage_name,omitempty"`
+	Source        SalesOpportunityEventSource `gorm:"size:20;not null" json:"source"`
+	CreatedByID   *uuid.UUID                  `gorm:"type:uuid" json:"created_by_id,omitempty"` // nil = system
 
 	CreatedBy *User `gorm:"foreignKey:CreatedByID" json:"created_by,omitempty"`
 }
@@ -241,3 +259,18 @@ type SalesOpportunityCounter struct {
 }
 
 func (SalesOpportunityCounter) TableName() string { return "sales_opportunity_counters" }
+
+// SalesTaskAlert tells a seller that the next task of one of their open opportunities is overdue. One per
+// (opportunity, seller, due time): rescheduling the task gives a new alert, and a seller who takes the
+// opportunity over gets their own.
+type SalesTaskAlert struct {
+	BaseModel
+	OrganizationID     uuid.UUID  `gorm:"type:uuid;index;not null" json:"organization_id"`
+	UserID             uuid.UUID  `gorm:"type:uuid;not null;uniqueIndex:idx_sales_task_alert_once,priority:2;index:idx_sales_task_alert_user,priority:1" json:"user_id"`
+	SalesOpportunityID uuid.UUID  `gorm:"type:uuid;not null;uniqueIndex:idx_sales_task_alert_once,priority:1" json:"sales_opportunity_id"`
+	TaskAt             time.Time  `gorm:"not null;uniqueIndex:idx_sales_task_alert_once,priority:3" json:"task_at"`
+	SeenAt             *time.Time `json:"seen_at,omitempty"`
+	DismissedAt        *time.Time `gorm:"index:idx_sales_task_alert_user,priority:2" json:"dismissed_at,omitempty"`
+}
+
+func (SalesTaskAlert) TableName() string { return "sales_task_alerts" }

@@ -85,7 +85,7 @@ function filterItems(items: NavSection['items']) {
         ? route.name === 'dashboard'
         : originalPath === '/chat'
           ? route.path === '/chat' || route.path.startsWith('/chat/')
-          : route.path.startsWith(originalPath)
+          : route.path.startsWith(originalPath) || !!item.children?.some(c => route.path.startsWith(c.path))
 
       return {
         ...item,

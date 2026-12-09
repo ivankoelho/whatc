@@ -119,7 +119,7 @@ func TestSalesScope_DetailFollowsTeamScope(t *testing.T) {
 		return testutil.GetResponseStatusCode(req)
 	}
 	assert.Equal(t, fasthttp.StatusOK, get(f.oppMate.ID))
-	assert.Equal(t, fasthttp.StatusForbidden, get(f.oppOther.ID))
+	assert.Equal(t, fasthttp.StatusNotFound, get(f.oppOther.ID))
 }
 
 func summary(t *testing.T, f scopeFixture, user models.User) map[string]float64 {

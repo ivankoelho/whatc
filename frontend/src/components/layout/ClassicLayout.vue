@@ -90,7 +90,7 @@ function filterItems(items: NavSection['items']) {
         ? route.name === 'dashboard'
         : originalPath === '/chat'
           ? route.name === 'chat' || route.name === 'chat-conversation'
-          : route.path.startsWith(originalPath)
+          : route.path.startsWith(originalPath) || !!item.children?.some(c => route.path.startsWith(c.path))
 
       return {
         ...item,

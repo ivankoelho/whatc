@@ -379,7 +379,8 @@ func (a *App) GetWidget(r *fastglue.Request) error {
 	if err := a.DB.Where(
 		"id = ? AND organization_id = ? AND (user_id = ? OR is_shared = true)",
 		id, orgID, userID,
-	).First(&widget).Error; err != nil {
+	).First(&widget).Error; err != nil || len(a.filterSalesOpportunityWidgetsByViewAll([]models.Widget{widget}, userID, orgID)) == 0 {
+		// A sales widget counts the whole organization: without view_all it does not exist for the caller, as in the list (M6).
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Widget not found", nil, "")
 	}
 
@@ -881,7 +882,8 @@ func (a *App) GetWidgetData(r *fastglue.Request) error {
 	if err := a.DB.Where(
 		"id = ? AND organization_id = ? AND (user_id = ? OR is_shared = true)",
 		id, orgID, userID,
-	).First(&widget).Error; err != nil {
+	).First(&widget).Error; err != nil || len(a.filterSalesOpportunityWidgetsByViewAll([]models.Widget{widget}, userID, orgID)) == 0 {
+		// A sales widget counts the whole organization: without view_all it does not exist for the caller, as in the list (M6).
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Widget not found", nil, "")
 	}
 

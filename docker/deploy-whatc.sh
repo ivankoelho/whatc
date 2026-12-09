@@ -22,6 +22,9 @@ REDIS_VOLUME="docker_redis-data"
 
 PROD_BRANCH="main"
 
+# Producao so implanta o que esta na main do GitHub: o origin tem de ser este repositorio.
+EXPECTED_ORIGIN_URL="https://github.com/ivankoelho/whatc.git"
+
 APP_IMAGE="whatomate:fork"
 
 # /ready faz Ping() no banco. A raiz "/" devolve o SPA estatico e responde 200
@@ -90,6 +93,13 @@ rollback() {
     return 1
 }
 
+# Linhas "[ATIVO]" do RELEASE_BLOCKERS.md da revisao $1 (vazio se o arquivo nao existe ou nao tem bloqueio).
+# Mesma regra do check release-blockers da main (.github/workflows/release-gate.yml).
+release_blockers_in() {
+    git show "$1:RELEASE_BLOCKERS.md" 2>/dev/null \
+        | grep -iE '^[[:space:]]*[-*][[:space:]]+\[ATIVO\]' | tr -d '\r' || true
+}
+
 cleanup() {
     if [ "${DEPLOY_FAILED:-0}" -eq 1 ]; then
         echo
@@ -143,6 +153,30 @@ GIT_DIRT=$(git status --porcelain)
 [ -z "$GIT_DIRT" ] \
     || fail "Repositorio sujo (alteracoes locais ou arquivos nao rastreados):
 $GIT_DIRT"
+
+ORIGIN_URL=$(git remote get-url origin 2>/dev/null || true)
+
+[ "$ORIGIN_URL" = "$EXPECTED_ORIGIN_URL" ] \
+    || fail "Remote origin e '$ORIGIN_URL'. Producao exige '$EXPECTED_ORIGIN_URL'."
+
+# Antes do backup: falha cedo, sem dump e sem mudar nada.
+# Refspec explicito: atualiza refs/remotes/origin/main mesmo se o remote.origin.fetch do clone nao a cobrir
+# (so com o nome da branch, o fetch pode gravar apenas FETCH_HEAD e deixar origin/main desatualizada).
+git fetch origin "+refs/heads/$PROD_BRANCH:refs/remotes/origin/$PROD_BRANCH" \
+    || fail "Falha ao buscar origin/$PROD_BRANCH."
+
+# A main local nao pode ter commits que a main do GitHub nao tem: seria codigo que nao passou
+# pelo PR protegido (por exemplo, um merge de development feito no servidor).
+git merge-base --is-ancestor HEAD "origin/$PROD_BRANCH" \
+    || fail "A '$PROD_BRANCH' local tem commits que origin/$PROD_BRANCH nao tem:
+$(git log --oneline "origin/$PROD_BRANCH..HEAD" | head -20)
+Producao so implanta o que esta em origin/$PROD_BRANCH."
+
+BLOCKERS=$(release_blockers_in "origin/$PROD_BRANCH")
+
+[ -z "$BLOCKERS" ] \
+    || fail "Bloqueio de promocao ativo em origin/$PROD_BRANCH (RELEASE_BLOCKERS.md):
+$BLOCKERS"
 
 #############################################
 # Docker
@@ -268,6 +302,16 @@ git fetch origin
 
 git pull --ff-only origin "$PROD_BRANCH" \
     || fail "Falha ao atualizar codigo via Git."
+
+# O codigo que vai para o build tem de ser exatamente origin/main, e sem bloqueio ativo.
+[ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$PROD_BRANCH")" ] \
+    || fail "HEAD ($(git rev-parse --short HEAD)) difere de origin/$PROD_BRANCH ($(git rev-parse --short "origin/$PROD_BRANCH")) depois do pull."
+
+BLOCKERS=$(release_blockers_in HEAD)
+
+[ -z "$BLOCKERS" ] \
+    || fail "Bloqueio de promocao ativo no codigo a implantar (RELEASE_BLOCKERS.md):
+$BLOCKERS"
 
 NEW_COMMIT=$(git rev-parse --short HEAD)
 

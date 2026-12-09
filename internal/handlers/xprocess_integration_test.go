@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/test/testutil"
 	"github.com/stretchr/testify/assert"
@@ -165,4 +166,35 @@ func TestApp_GetSalesFeatures(t *testing.T) {
 
 	require.NoError(t, app.DB.Model(&integ).Update("is_active", false).Error)
 	assert.False(t, enabled(), "an inactive integration counts as off")
+}
+
+// The seller also learns whether the organization's sales SLA is on (sla_days on a stage do nothing while it is off).
+func TestApp_GetSalesFeatures_SLA(t *testing.T) {
+	app := newTestApp(t)
+	slaOn := func(orgID uuid.UUID) bool {
+		role := testutil.CreateTestRoleWithKeys(t, app.DB, orgID, "seller", []string{"sales_opportunities:read"})
+		user := testutil.CreateTestUser(t, app.DB, orgID, testutil.WithRoleID(&role.ID))
+		req := testutil.NewJSONRequest(t, nil)
+		testutil.SetAuthContext(req, orgID, user.ID)
+		require.NoError(t, app.GetSalesFeatures(req))
+		require.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+		var out struct {
+			Data struct {
+				SLA bool `json:"sla"`
+			}
+		}
+		require.NoError(t, json.Unmarshal(testutil.GetResponseBody(req), &out))
+		return out.Data.SLA
+	}
+
+	none := testutil.CreateTestOrganization(t, app.DB)
+	assert.False(t, slaOn(none.ID), "no settings: off")
+
+	off := testutil.CreateTestOrganization(t, app.DB)
+	require.NoError(t, app.DB.Create(&models.ChatbotSettings{OrganizationID: off.ID, SLA: models.SLAConfig{Enabled: true}}).Error)
+	assert.False(t, slaOn(off.ID), "chat SLA on, sales SLA off")
+
+	on := testutil.CreateTestOrganization(t, app.DB)
+	require.NoError(t, app.DB.Create(&models.ChatbotSettings{OrganizationID: on.ID, SLA: models.SLAConfig{SalesOpportunityEnabled: true}}).Error)
+	assert.True(t, slaOn(on.ID))
 }

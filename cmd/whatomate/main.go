@@ -257,6 +257,11 @@ func runServer(args []string) {
 			lo.Fatal("AI tools permissions backfill failed", "error", err)
 		}
 
+		// Same window: crm.stages / crm.pipelines are new resources (CRM pipeline, etapa 2).
+		if err := database.BackfillCRMStagePermissions(db, lo); err != nil {
+			lo.Fatal("CRM stage permissions backfill failed", "error", err)
+		}
+
 		// Same window: whatsapp_usage is a new resource; admin reads and writes, manager reads.
 		if err := database.BackfillWhatsAppUsagePermissions(db, lo); err != nil {
 			lo.Fatal("WhatsApp usage permissions backfill failed", "error", err)
@@ -1023,6 +1028,11 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.PUT("/api/occurrence-alerts/seen", app.MarkOccurrenceAlertsSeen)
 	g.PUT("/api/occurrence-alerts/dismiss-all", app.DismissAllOccurrenceAlerts)
 	g.PUT("/api/occurrence-alerts/{id}/dismiss", app.DismissOccurrenceAlert)
+	g.GET("/api/sales-task-alerts", app.ListSalesTaskAlerts)
+	g.PUT("/api/sales-task-alerts/seen", app.MarkSalesTaskAlertsSeen)
+	g.PUT("/api/sales-task-alerts/dismiss-all", app.DismissAllSalesTaskAlerts)
+	g.PUT("/api/sales-task-alerts/{id}/dismiss", app.DismissSalesTaskAlert)
+	g.PUT("/api/sales-task-alerts/{id}/seen", app.MarkSalesTaskAlertSeen)
 	g.GET("/api/occurrences/{id}/notifications", app.ListOccurrenceNotifications)
 	g.POST("/api/occurrences/{id}/notifications/{nid}/resolve", app.ResolveOccurrenceNotification)
 	g.GET("/api/occurrences/{id}/chat", app.GetOccurrenceChat)
@@ -1067,6 +1077,7 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.POST("/api/sales-opportunities", app.CreateSalesOpportunity)
 	g.GET("/api/sales-opportunities", app.ListSalesOpportunities)
 	g.GET("/api/sales-opportunities/summary", app.GetSalesOpportunitiesSummary)
+	g.GET("/api/sales-opportunities/report", app.GetSalesOpportunitiesReport)
 	g.GET("/api/sales-opportunities/scope", app.GetSalesOpportunitiesScope)
 	g.GET("/api/sales-opportunities/{id}", app.GetSalesOpportunity)
 	g.GET("/api/sales-opportunities/{id}/events", app.ListSalesOpportunityEvents)
@@ -1079,6 +1090,13 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.PUT("/api/sales-opportunities/{id}/xprocess-link", app.UpsertSalesOpportunityXProcessLink)
 	g.GET("/api/sales-opportunities/{id}/xprocess-candidates", app.ListSalesOpportunityXProcessCandidates)
 	g.DELETE("/api/sales-opportunities/{id}", app.DeleteSalesOpportunity)
+
+	// CRM — pipelines e etapas
+	g.GET("/api/crm/pipelines", app.ListCRMPipelines)
+	g.POST("/api/crm/pipelines/{id}/stages", app.CreateCRMStage)
+	g.PUT("/api/crm/pipelines/{id}/stages/order", app.ReorderCRMStages)
+	g.PUT("/api/crm/stages/{id}", app.UpdateCRMStage)
+	g.DELETE("/api/crm/stages/{id}", app.DeleteCRMStage)
 
 	// CRM — integração X2 ERP
 	g.GET("/api/sales-features", app.GetSalesFeatures)
