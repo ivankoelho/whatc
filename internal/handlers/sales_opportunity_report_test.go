@@ -76,7 +76,6 @@ type dealSpec struct {
 	opened  int
 	value   float64
 	edit    func(*models.SalesOpportunity)
-	noOwner bool
 	contact *models.Contact
 }
 

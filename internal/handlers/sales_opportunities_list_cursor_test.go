@@ -85,7 +85,6 @@ func TestListSalesOpportunities_CursorPagesEveryDealOnceInOrder(t *testing.T) {
 	// 45 deals; groups of three share the same opened_at (microsecond precision, like the database), so the id
 	// tie-break decides inside each group.
 	base := time.Date(2026, 12, 8, 10, 0, 0, 123456000, time.UTC)
-	var want []models.SalesOpportunity
 	for i := 0; i < 45; i++ {
 		c := testutil.CreateTestContact(t, app.DB, org.ID)
 		opened := base.Add(-time.Duration(i/3) * time.Hour)
@@ -95,7 +94,6 @@ func TestListSalesOpportunities_CursorPagesEveryDealOnceInOrder(t *testing.T) {
 			OpenedAt: opened, StageChangedAt: opened,
 		}
 		require.NoError(t, app.DB.Create(&o).Error)
-		want = append(want, o)
 	}
 	var wantIDs []uuid.UUID
 	require.NoError(t, app.DB.Model(&models.SalesOpportunity{}).Where("organization_id = ?", org.ID).
