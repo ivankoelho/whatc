@@ -25,7 +25,8 @@ import { Loader2, MessageCircle, CalendarClock, Megaphone, Sparkles, AlertTriang
 // requiresDirecionamento: whether the deal's CRM stage closes deals (the CRM board passes it from the stage); without
 // it, as on the Central, the legacy rule applies: the Direcionada stage. (Default undefined: an absent Boolean prop
 // would otherwise be cast to false.)
-const props = withDefaults(defineProps<{ open: boolean; opportunity: SalesOpportunity; requiresDirecionamento?: boolean }>(),
+// stageName: the name of the deal's CRM stage (board and list pass it), shown while the deal is open.
+const props = withDefaults(defineProps<{ open: boolean; opportunity: SalesOpportunity; requiresDirecionamento?: boolean; stageName?: string }>(),
   { requiresDirecionamento: undefined })
 const emit = defineEmits<{
   'update:open': [value: boolean]
@@ -53,6 +54,8 @@ salesFeaturesService.get().then(r => {
 const NONE = 'none' // a Select cannot hold an empty value
 const isOpen = computed(() => props.opportunity.status === 'aberta')
 const isConverted = computed(() => props.opportunity.status === 'convertida')
+// cliente_desistiu -> sales.lossReasonClienteDesistiu (the keys the lose dialog uses)
+const lossReasonKey = (r: string) => 'sales.lossReason' + r.split('_').map(p => p[0].toUpperCase() + p.slice(1)).join('')
 const contactName = computed(() =>
   props.opportunity.contact?.profile_name || props.opportunity.contact?.phone_number || props.opportunity.contact_id)
 const sellerName = computed(() => props.opportunity.assigned_user?.full_name || '')
@@ -60,6 +63,8 @@ const stageLabel = computed(() => {
   const o = props.opportunity
   if (o.status === 'convertida') return t('sales.statusConvertida')
   if (o.status === 'perdida') return t('sales.statusPerdida')
+  if (o.status === 'cancelada') return t('sales.statusCancelada')
+  if (props.stageName) return props.stageName
   return t({ potencial: 'sales.stagePotencial', abrir_orcamento: 'sales.stageAbrirOrcamento', direcionada: 'sales.stageDirecionada' }[o.stage] ?? 'sales.stagePotencial')
 })
 
@@ -347,6 +352,14 @@ function resolve(kind: 'convert' | 'lose') {
           <div class="min-w-0"><dt class="text-xs text-muted-foreground">{{ $t('sales.openedAt') }}</dt><dd class="truncate">{{ when(opportunity.opened_at) }}</dd></div>
           <div class="min-w-0"><dt class="text-xs text-muted-foreground">{{ $t('sales.stageChangedAt') }}</dt><dd class="truncate">{{ when(opportunity.stage_changed_at) }}</dd></div>
           <div v-if="opportunity.contact?.phone_number" class="min-w-0"><dt class="text-xs text-muted-foreground">{{ $t('sales.phone') }}</dt><dd class="truncate tabular-nums">{{ opportunity.contact.phone_number }}</dd></div>
+        </dl>
+
+        <!-- D1: how and when a closed deal ended (the Central's list showed it) -->
+        <dl v-if="!isOpen" class="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg bg-muted/40 p-3 text-sm sm:grid-cols-4" data-testid="dialog-closing">
+          <div class="min-w-0"><dt class="text-xs text-muted-foreground">{{ $t('sales.columnClosedDate') }}</dt><dd class="truncate">{{ when(opportunity.converted_at || opportunity.lost_at || opportunity.cancelled_at || opportunity.stage_changed_at) }}</dd></div>
+          <div v-if="isConverted && opportunity.conversion_source" class="min-w-0"><dt class="text-xs text-muted-foreground">{{ $t('crmDeals.conversionSource') }}</dt><dd class="truncate">{{ $t(opportunity.conversion_source === 'xprocess' ? 'sales.conversionSourceXProcess' : 'sales.conversionSourceManual') }}</dd></div>
+          <div v-if="opportunity.loss_reason" class="min-w-0"><dt class="text-xs text-muted-foreground">{{ $t('sales.lossReason') }}</dt><dd class="truncate">{{ $t(lossReasonKey(opportunity.loss_reason)) }}</dd></div>
+          <div v-if="opportunity.loss_notes" class="col-span-2 min-w-0"><dt class="text-xs text-muted-foreground">{{ $t('crmDeals.lossNotes') }}</dt><dd class="whitespace-pre-line break-words">{{ opportunity.loss_notes }}</dd></div>
         </dl>
 
         <!-- History -->

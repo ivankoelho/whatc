@@ -61,6 +61,20 @@ describe('SalesOpportunityDialog', () => {
     expect(w.findAll('[data-testid="dialog-events"] li').map(li => li.text())[0]).toContain('Changed stage') // newest first
   })
 
+  // I-2/D7: the badge is the deal's state: its CRM stage while open (renamed or new stages too, whatever the legacy
+  // enum holds), its outcome once closed.
+  it.each([
+    ['aberta', 'Orçamento'],
+    ['convertida', 'Converted'],
+    ['perdida', 'Lost'],
+    ['cancelada', 'Cancelled'],
+  ])('the stage badge of a deal with status %s reads %s', async (status, label) => {
+    const w = mountIt(base({ status, stage: 'abrir_orcamento' }))
+    await w.setProps({ stageName: 'Orçamento' } as never)
+    await openIt(w)
+    expect(w.find('[data-testid="dialog-stage"]').text()).toBe(label)
+  })
+
   it('fills itself when it is mounted already open, which is how the board uses it', async () => {
     const w = mountIt(base({ interest: 'Trabalhista, Salvador' }), true)
     await flushPromises()
@@ -202,5 +216,26 @@ describe('SalesOpportunityDialog', () => {
     await openIt(w)
     expect(w.text()).toContain('No events recorded')
     expect(w.find('[data-testid="dialog-save"]').exists()).toBe(true)
+  })
+
+  it('D1: a lost deal shows the loss reason, its note and when it closed; a converted one its conversion source', async () => {
+    let w = mountIt(base({ status: 'perdida', loss_reason: 'preco', loss_notes: 'Achou caro', lost_at: '2026-12-06T15:00:00Z' }))
+    await openIt(w)
+    let facts = w.find('[data-testid="dialog-closing"]').text()
+    expect(facts).toContain(en.sales.lossReason)
+    expect(facts).toContain(en.sales.lossReasonPreco)
+    expect(facts).toContain('Achou caro')
+    expect(facts).toContain(en.sales.columnClosedDate)
+    w = mountIt(base({ status: 'convertida', conversion_source: 'manual', converted_at: '2026-12-05T15:00:00Z' }))
+    await openIt(w)
+    facts = w.find('[data-testid="dialog-closing"]').text()
+    expect(facts).toContain(en.sales.conversionSourceManual)
+    expect(facts).not.toContain(en.sales.lossReason)
+    w = mountIt(base({ status: 'cancelada', cancelled_at: '2026-12-07T15:00:00Z' }))
+    await openIt(w)
+    expect(w.find('[data-testid="dialog-closing"]').text()).toContain(en.sales.columnClosedDate)
+    w = mountIt(base())
+    await openIt(w)
+    expect(w.find('[data-testid="dialog-closing"]').exists()).toBe(false)
   })
 })

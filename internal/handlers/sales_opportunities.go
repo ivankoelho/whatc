@@ -248,6 +248,13 @@ func (a *App) CreateSalesOpportunity(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create opportunity", nil, "")
 	}
 
+	// The contact's open deal belongs to someone the caller cannot see: a fixed 409 with no data (M6). Checked once,
+	// here, so the pre-check and the unique-index fallback (the race loser) answer the same. The retriggered event stays
+	// on the deal for its owner; it names no one and carries nothing of this request.
+	if existing && !a.canSeeSalesOpportunity(opp, userID, orgID) {
+		return r.SendErrorEnvelope(fasthttp.StatusConflict, "This contact already has an open deal", nil, "")
+	}
+
 	a.DB.Preload("Contact").First(opp, "id = ?", opp.ID)
 	// existing (additive): the contact already had an open deal, returned unchanged. The CRM board uses it to say so
 	// and open that deal instead of showing a "new" card.
@@ -393,8 +400,9 @@ func (a *App) loadAuthorizedSalesOpportunity(r *fastglue.Request, orgID, userID 
 	if err != nil {
 		return nil, errEnvelopeSent
 	}
+	// Out of scope answers exactly like a missing id (findByIDAndOrg's 404): a 403 would confirm the deal exists (M6).
 	if !a.canSeeSalesOpportunity(opp, userID, orgID) {
-		_ = r.SendErrorEnvelope(fasthttp.StatusForbidden, "Insufficient permissions", nil, "")
+		_ = r.SendErrorEnvelope(fasthttp.StatusNotFound, "Sales opportunity not found", nil, "")
 		return nil, errEnvelopeSent
 	}
 	return opp, nil
@@ -412,6 +420,37 @@ func (a *App) canSeeSalesOpportunity(opp *models.SalesOpportunity, userID, orgID
 	}
 }
 
+// salesListQuery is the Lista's criteria, shared by the list and its PDF report so both always hold the same
+// deals: this organization, the caller's scope (from the server, never from the request), the screen filters
+// (seller, store, quick filters) and the selection (stage, situation, contact). Contact and seller name are
+// preloaded, the seller trimmed to what the screens show. A non-empty second value is a 400 message.
+func (a *App) salesListQuery(r *fastglue.Request, orgID, userID uuid.UUID) (*gorm.DB, string) {
+	query := a.DB.Model(&models.SalesOpportunity{}).Preload("Contact").
+		Preload("AssignedUser", func(db *gorm.DB) *gorm.DB { return db.Select("id", "full_name") }).
+		Where("sales_opportunities.organization_id = ?", orgID)
+	query = a.visibleSalesOpportunities(query, userID, orgID)
+	query = filterSalesOpportunities(query, a.DB, r)
+
+	args := r.RequestCtx.QueryArgs()
+	if stage := string(args.Peek("stage")); stage != "" {
+		query = query.Where("sales_opportunities.stage = ?", stage)
+	}
+	if raw := string(args.Peek("stage_id")); raw != "" {
+		stageID, err := uuid.Parse(raw)
+		if err != nil {
+			return nil, "Invalid stage_id"
+		}
+		query = query.Where("sales_opportunities.stage_id = ?", stageID)
+	}
+	if status := string(args.Peek("status")); status != "" {
+		query = query.Where("sales_opportunities.status = ?", status)
+	}
+	if contactID := string(args.Peek("contact_id")); contactID != "" {
+		query = query.Where("sales_opportunities.contact_id = ?", contactID)
+	}
+	return query, ""
+}
+
 // ListSalesOpportunities lists opportunities visible to the caller, optionally
 // filtered by stage, status, contact, seller or store.
 func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
@@ -421,29 +460,19 @@ func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
 	}
 
 	pg := parsePaginationWithDefaults(r, 30, 100)
-	// AssignedUser trimmed to what the card shows (the seller's name), so the
-	// list never ships a user row's other fields.
-	query := a.DB.Model(&models.SalesOpportunity{}).Preload("Contact").
-		Preload("AssignedUser", func(db *gorm.DB) *gorm.DB { return db.Select("id", "full_name") }).
-		Where("sales_opportunities.organization_id = ?", orgID)
-	query = a.visibleSalesOpportunities(query, userID, orgID)
-	query = filterSalesOpportunities(query, a.DB, r)
-
-	if stage := string(r.RequestCtx.QueryArgs().Peek("stage")); stage != "" {
-		query = query.Where("sales_opportunities.stage = ?", stage)
-	}
-	if raw := string(r.RequestCtx.QueryArgs().Peek("stage_id")); raw != "" {
-		stageID, err := uuid.Parse(raw)
-		if err != nil {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid stage_id", nil, "")
+	// The boards' "load more" sends before=<opened_at>,<id> of the last deal they received: the next page is the
+	// deals after it in the list order, whatever moved in or out above it meanwhile. Without it, page/limit as always.
+	var cursor *salesListCursor
+	if raw := string(r.RequestCtx.QueryArgs().Peek("before")); raw != "" {
+		c, ok := parseSalesListCursor(raw)
+		if !ok {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid before", nil, "")
 		}
-		query = query.Where("sales_opportunities.stage_id = ?", stageID)
+		cursor = &c
 	}
-	if status := string(r.RequestCtx.QueryArgs().Peek("status")); status != "" {
-		query = query.Where("sales_opportunities.status = ?", status)
-	}
-	if contactID := string(r.RequestCtx.QueryArgs().Peek("contact_id")); contactID != "" {
-		query = query.Where("sales_opportunities.contact_id = ?", contactID)
+	query, bad := a.salesListQuery(r, orgID, userID)
+	if bad != "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, bad, nil, "")
 	}
 
 	var total int64
@@ -452,8 +481,22 @@ func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
 	}
 
 	var opportunities []models.SalesOpportunity
-	if err := query.Order("opened_at DESC").Offset(pg.Offset).Limit(pg.Limit).Find(&opportunities).Error; err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list sales opportunities", nil, "")
+	ordered := query.Order("sales_opportunities.opened_at DESC, sales_opportunities.id DESC")
+	var hasMore bool
+	if cursor != nil {
+		// After every filter and the scope above; one extra row tells whether anything follows.
+		if err := ordered.Where("(sales_opportunities.opened_at, sales_opportunities.id) < (?, ?)", cursor.openedAt, cursor.id).
+			Limit(pg.Limit + 1).Find(&opportunities).Error; err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list sales opportunities", nil, "")
+		}
+		if hasMore = len(opportunities) > pg.Limit; hasMore {
+			opportunities = opportunities[:pg.Limit]
+		}
+	} else {
+		if err := ordered.Offset(pg.Offset).Limit(pg.Limit).Find(&opportunities).Error; err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list sales opportunities", nil, "")
+		}
+		hasMore = int64(pg.Offset+len(opportunities)) < total
 	}
 
 	a.enrichOpportunities(orgID, opportunities)
@@ -461,8 +504,31 @@ func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
 	return r.SendEnvelope(map[string]any{
 		"opportunities": opportunities,
 		"total":         total,
-		"has_more":      int64(pg.Offset+len(opportunities)) < total,
+		"has_more":      hasMore,
 	})
+}
+
+// salesListCursor is the position after which the next board page starts: the last deal's opened_at and id.
+type salesListCursor struct {
+	openedAt time.Time
+	id       uuid.UUID
+}
+
+// parseSalesListCursor reads "<RFC 3339 opened_at>,<uuid>", the two fields of a deal as the API sends them.
+func parseSalesListCursor(raw string) (salesListCursor, bool) {
+	at, id, ok := strings.Cut(raw, ",")
+	if !ok {
+		return salesListCursor{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, at)
+	if err != nil {
+		return salesListCursor{}, false
+	}
+	u, err := uuid.Parse(id)
+	if err != nil {
+		return salesListCursor{}, false
+	}
+	return salesListCursor{openedAt: t, id: u}, true
 }
 
 // GetSalesOpportunity returns one opportunity's detail.

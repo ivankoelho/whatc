@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import axios from 'axios'
 import draggable from 'vuedraggable'
 import { getErrorMessage } from '@/lib/api-utils'
+import { crmErrorMessage } from '@/lib/crmErrors'
 import { formatCurrency } from '@/lib/currency'
-import { byOpenedAtDesc, cardOrder, placePreview } from '@/lib/board-order'
+import { appendNew, byOpenedAtDesc, cardOrder, cursorAfter, placePreview } from '@/lib/board-order'
 import { Spinner } from '@/components/ui/spinner'
 import { Button } from '@/components/ui/button'
 import { Plus, Trophy, XCircle } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { useOpportunityFromQuery } from '@/composables/useCrmDealFilters'
 import { crmService, salesOpportunitiesService } from '@/services/api'
 import type { CRMPipeline, CRMStage, SalesOpportunity } from '@/services/api'
 import SalesOpportunityCard from '@/components/sales/SalesOpportunityCard.vue'
@@ -51,7 +52,7 @@ const PAGE_SIZE = 20
 interface Column {
   stage: CRMStage
   items: SalesOpportunity[]
-  offset: number
+  cursor: string | null // the last deal the server sent for this column; only a received page moves it
   total: number
   hasMore: boolean
   loadingMore: boolean
@@ -62,47 +63,60 @@ const columns = ref<Column[]>([])
 const loading = ref(false)
 const failed = ref(false)
 
-function paramsFor(stageId: string, offset: number): Record<string, string> {
-  return { ...props.filters, stage_id: stageId, status: 'aberta', limit: String(PAGE_SIZE), offset: String(offset) }
+function paramsFor(stageId: string, before: string | null): Record<string, string> {
+  const params: Record<string, string> = { ...props.filters, stage_id: stageId, status: 'aberta', limit: String(PAGE_SIZE) }
+  if (before) params.before = before
+  return params
 }
 
+// Every reload (filters changed, refresh) is a new generation: only the newest one fills the columns and ends the
+// spinner, and a page that was asked for before it belongs to the columns it replaced, so it is dropped. The board
+// never shows cards of a previous filter, nor pages the new filter from an old cursor.
+let generation = 0
+
 async function loadAll() {
+  const gen = ++generation
   loading.value = true
   failed.value = false
   try {
     const list = stages.value
-    const results = await Promise.all(list.map(s => salesOpportunitiesService.list(paramsFor(s.id, 0))))
+    const results = await Promise.all(list.map(s => salesOpportunitiesService.list(paramsFor(s.id, null))))
+    if (gen !== generation) return
     columns.value = list.map((stage, i) => {
-      const { opportunities, total, has_more } = results[i].data.data
-      return { stage, items: [...opportunities].sort(byOpenedAtDesc), offset: opportunities.length, total, hasMore: has_more, loadingMore: false }
+      const { opportunities, total, has_more } = results[i]!.data.data
+      return { stage, items: [...opportunities].sort(byOpenedAtDesc), cursor: cursorAfter(opportunities), total, hasMore: has_more, loadingMore: false }
     })
   } catch {
-    failed.value = true
+    if (gen === generation) failed.value = true
   } finally {
-    loading.value = false
+    if (gen === generation) loading.value = false
   }
 }
 
 async function loadMore(col: Column) {
+  if (loading.value || col.loadingMore) return // during a reload these columns and cursors are on their way out
+  const gen = generation
   col.loadingMore = true
   try {
-    const { data } = await salesOpportunitiesService.list(paramsFor(col.stage.id, col.offset))
-    col.items.push(...data.data.opportunities)
-    col.offset += data.data.opportunities.length
+    const { data } = await salesOpportunitiesService.list(paramsFor(col.stage.id, col.cursor))
+    if (gen !== generation) return
+    const page = data.data.opportunities
+    appendNew(col.items, page)
+    col.items.sort(byOpenedAtDesc)
+    col.cursor = cursorAfter(page) ?? col.cursor
     col.total = data.data.total
     col.hasMore = data.data.has_more
   } catch (e) {
-    toast.error(getErrorMessage(e, t('crmDeals.loadFailed')))
+    if (gen === generation) toast.error(getErrorMessage(e, t('crmDeals.loadFailed')))
   } finally {
     col.loadingMore = false
   }
 }
 
-// A card that moved in or out of a loaded column shifts its server-side page by one.
-function shiftPage(col: Column | undefined, by: 1 | -1) {
-  if (!col) return
-  col.offset += by
-  col.total += by
+// A card that moved in or out of a column changes its count; the cursor stays (the next page is still what follows
+// the last deal the server sent, and a card already shown is skipped if it comes back).
+function shiftTotal(col: Column | undefined, by: 1 | -1) {
+  if (col) col.total += by
 }
 
 const totalsOf = (stageId: string) => props.stageTotals[stageId] ?? { count: 0, value: 0 }
@@ -160,8 +174,8 @@ async function onColumnChange(toCol: Column, evt: { added?: { element: SalesOppo
     const { data } = await salesOpportunitiesService.moveToStage(opp.id, toCol.stage.id)
     const idx = toCol.items.findIndex(i => i.id === opp.id)
     if (idx !== -1) toCol.items.splice(idx, 1, data.data)
-    shiftPage(columnOf(origin.stageId), -1) // so "load more" neither skips nor repeats a deal
-    shiftPage(toCol, 1)
+    shiftTotal(columnOf(origin.stageId), -1)
+    shiftTotal(toCol, 1)
     emit('changed')
   } catch (e) {
     putBack(opp, origin.stageId)
@@ -171,7 +185,7 @@ async function onColumnChange(toCol: Column, evt: { added?: { element: SalesOppo
       toast.error(t('sales.direcionamentoRequired'))
       openCard(opp)
     } else {
-      toast.error(getErrorMessage(e, t('sales.stageChangeFailed')))
+      toast.error(crmErrorMessage(e, t('sales.stageChangeFailed'), t))
       if (status === 400 || status === 404) emit('reload') // the stage is gone or moved: the board is stale
     }
   } finally {
@@ -195,10 +209,6 @@ function onOutcomeDrop(kind: 'convert' | 'lose', evt: { added?: { element: Sales
 // --- Stages (crm.stages) -----------------------------------------------------------------------------------------
 // Every change goes to the server, which validates, audits and keeps the SLA/legacy rules; then the screen reloads
 // the pipeline (reload), so the board always shows the stages as saved.
-function stageInput(stage: CRMStage, name = stage.name) {
-  return { name, color: stage.color, requires_direcionamento: stage.requires_direcionamento, sla_days: stage.sla_days ?? null }
-}
-
 // Rename: click the name, Enter (or leaving the field) saves, Esc cancels.
 const renaming = ref<string | null>(null)
 const renameValue = ref('')
@@ -213,10 +223,10 @@ async function saveRename(stage: CRMStage) {
   const name = renameValue.value.trim()
   if (!name || name === stage.name) return
   try {
-    await crmService.updateStage(stage.id, stageInput(stage, name))
+    await crmService.updateStage(stage.id, { name }) // only the name: another admin's SLA or colour stays (M3)
     emit('reload')
   } catch (e) {
-    toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))
+    toast.error(crmErrorMessage(e, t('crmDeals.stageSaveFailed'), t))
   }
 }
 
@@ -239,7 +249,7 @@ async function saveAdd() {
     })
     emit('reload')
   } catch (e) {
-    toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))
+    toast.error(crmErrorMessage(e, t('crmDeals.stageSaveFailed'), t))
   }
 }
 
@@ -251,7 +261,7 @@ async function onColumnsChange(evt: { moved?: unknown }) {
     emit('reload')
   } catch (e) {
     columns.value.sort((a, b) => a.stage.position - b.stage.position)
-    toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))
+    toast.error(crmErrorMessage(e, t('crmDeals.stageSaveFailed'), t))
   }
 }
 
@@ -277,17 +287,28 @@ function onContactPicked(contactId: string) {
   quickContactId.value = contactId
   createOpen.value = true
 }
-function onQuickCreated(o: SalesOpportunity & { existing?: boolean }) {
+async function onQuickCreated(o: SalesOpportunity & { existing?: boolean }) {
   if (o.existing) {
     openCard(o)
     return
   }
   const col = columnOf(o.stage_id)
-  if (col && !col.items.some(i => i.id === o.id)) {
-    col.items.unshift(o) // newest: top of the column
-    shiftPage(col, 1)
+  if (!col || col.items.some(i => i.id === o.id)) {
+    emit('changed')
+    return
   }
+  col.items.unshift(o) // newest: top of the column
+  shiftTotal(col, 1)
   emit('changed')
+  // M7: the create answer has no seller, ad origin or meeting; the deal's own GET has them. The card is swapped in
+  // place (same position, never twice); if the GET fails the basic card simply stays: the deal was created.
+  try {
+    const full = (await salesOpportunitiesService.get(o.id)).data.data
+    const idx = col.items.findIndex(i => i.id === o.id)
+    if (idx !== -1 && full.status === 'aberta' && full.stage_id === col.stage.id) col.items.splice(idx, 1, full)
+  } catch {
+    // keep the basic card
+  }
 }
 
 // --- Card popup -------------------------------------------------------------------------------------------------
@@ -314,19 +335,8 @@ function onDialogSaved(updated: SalesOpportunity) {
   replaceCard(updated)
 }
 
-// ?opportunity=<id> opens that deal's popup (same as the Central's board), then leaves the URL clean.
-const route = useRoute()
-const router = useRouter()
-watch(() => route.query.opportunity, async (id) => {
-  if (typeof id !== 'string' || !id) return
-  const { opportunity: _, ...rest } = route.query
-  router.replace({ query: rest })
-  try {
-    openCard((await salesOpportunitiesService.get(id)).data.data)
-  } catch (e) {
-    toast.error(getErrorMessage(e, t('common.error')))
-  }
-}, { immediate: true })
+// ?opportunity=<id> opens that deal's popup, then leaves the URL clean.
+useOpportunityFromQuery(openCard, e => toast.error(getErrorMessage(e, t('common.error'))))
 
 watch(() => [props.pipeline, JSON.stringify(props.filters)], loadAll, { immediate: true })
 
@@ -441,7 +451,7 @@ defineExpose({ refresh: loadAll })
                       variant="ghost"
                       size="sm"
                       class="order-last w-full shrink-0 text-xs"
-                      :disabled="col.loadingMore"
+                      :disabled="loading || col.loadingMore"
                       @click="loadMore(col)"
                     >
                       <Spinner v-if="col.loadingMore" class="mr-1.5 h-3 w-3" />
@@ -486,6 +496,8 @@ defineExpose({ refresh: loadAll })
     </div>
 
     <!-- Ganho / Perdido: only while a card is dragged, big and coloured so the destination is unmistakable. -->
+    <!-- Their #item must stay bound to the deal (:key): a static <span /> is cached by Vue, vuedraggable then finds no
+         element for it, its update throws and the drop's change event is lost (card gone, bands stuck). -->
     <div
       v-show="dragging"
       data-testid="outcome-zones"
@@ -499,7 +511,7 @@ defineExpose({ refresh: loadAll })
         class="crm-outcome pointer-events-auto border-emerald-500 bg-emerald-500/90 text-white"
         @change="onOutcomeDrop('convert', $event)"
       >
-        <template #item><span /></template>
+        <template #item="{ element }"><span :key="element.id" /></template>
         <template #header>
           <span class="flex items-center justify-center gap-2 text-sm font-semibold"><Trophy class="h-4 w-4" aria-hidden="true" />{{ $t('crmDeals.dropWon') }}</span>
         </template>
@@ -512,7 +524,7 @@ defineExpose({ refresh: loadAll })
         class="crm-outcome pointer-events-auto border-rose-500 bg-rose-500/90 text-white"
         @change="onOutcomeDrop('lose', $event)"
       >
-        <template #item><span /></template>
+        <template #item="{ element }"><span :key="element.id" /></template>
         <template #header>
           <span class="flex items-center justify-center gap-2 text-sm font-semibold"><XCircle class="h-4 w-4" aria-hidden="true" />{{ $t('crmDeals.dropLost') }}</span>
         </template>
@@ -540,6 +552,7 @@ defineExpose({ refresh: loadAll })
       v-model:open="dialogOpen"
       :opportunity="selected"
       :requires-direcionamento="selectedStage?.requires_direcionamento"
+      :stage-name="selectedStage?.name"
       @saved="onDialogSaved"
       @direcionamento-change="onDialogSaved"
       @convert="emit('convert', $event)"

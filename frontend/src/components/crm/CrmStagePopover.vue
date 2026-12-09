@@ -6,9 +6,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Pencil, Trash2, AlertTriangle } from 'lucide-vue-next'
-import { getErrorMessage } from '@/lib/api-utils'
+import { crmErrorMessage } from '@/lib/crmErrors'
 import { crmService, salesFeaturesService } from '@/services/api'
-import type { CRMStage } from '@/services/api'
+import type { CRMStage, CRMStagePatch } from '@/services/api'
 
 // The stage's settings from its header: colour, "requires direcionamento", SLA in days, and delete. The rules live
 // on the server (validation, audit, SLA clock, legacy_key); this only edits the fields. When the organization's switch
@@ -33,18 +33,23 @@ watch(open, (isOpen) => {
 })
 
 async function save() {
+  // Only what changed (M3): a field left alone is not sent, so it cannot undo another admin's edit.
+  const sla = slaDays.value === '' ? null : Number(slaDays.value)
+  const patch: CRMStagePatch = {}
+  if (color.value !== props.stage.color) patch.color = color.value
+  if (requiresDirecionamento.value !== props.stage.requires_direcionamento) patch.requires_direcionamento = requiresDirecionamento.value
+  if (sla !== (props.stage.sla_days ?? null)) patch.sla_days = sla
+  if (!Object.keys(patch).length) {
+    open.value = false
+    return
+  }
   saving.value = true
   try {
-    const { data } = await crmService.updateStage(props.stage.id, {
-      name: props.stage.name,
-      color: color.value,
-      requires_direcionamento: requiresDirecionamento.value,
-      sla_days: slaDays.value === '' ? null : Number(slaDays.value),
-    })
+    const { data } = await crmService.updateStage(props.stage.id, patch)
     open.value = false
     emit('saved', data.data)
   } catch (e) {
-    toast.error(getErrorMessage(e, t('crmDeals.stageSaveFailed')))
+    toast.error(crmErrorMessage(e, t('crmDeals.stageSaveFailed'), t))
   } finally {
     saving.value = false
   }

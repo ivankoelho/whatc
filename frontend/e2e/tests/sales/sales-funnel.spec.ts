@@ -1,4 +1,4 @@
-import { test, expect, request as playwrightRequest } from '@playwright/test'
+import { test, expect, request as playwrightRequest, type Locator, type Page } from '@playwright/test'
 import { randomInt } from 'node:crypto'
 import { Client } from 'pg'
 import { loginAsAdmin, ApiHelper } from '../../helpers'
@@ -72,19 +72,48 @@ async function createContactFresh(phone: string, name: string): Promise<{ id: st
   }
 }
 
-// Navigates to /sales/operation and waits for the opportunities list GET to
-// resolve, mirroring queue-pickup.spec.ts's gotoTransfersAndWaitLoad —
-// networkidle alone races against the board's lazy-loaded data fetch.
-async function gotoOperationAndWaitLoad(page: import('@playwright/test').Page): Promise<void> {
+// Navigates to CRM › Negócios and waits for the board's column GETs, mirroring queue-pickup.spec.ts's
+// gotoTransfersAndWaitLoad — networkidle alone races against the board's lazy-loaded data fetch.
+async function gotoDealsAndWaitLoad(page: Page): Promise<void> {
   const listLoaded = page.waitForResponse(
-    r => r.url().includes('/sales-opportunities') && r.request().method() === 'GET' && r.ok(),
+    r => r.url().includes('/sales-opportunities?') && r.request().method() === 'GET' && r.ok(),
     { timeout: 15_000 },
   )
-  await page.goto('/sales/operation')
+  await page.goto('/crm/deals')
   await listLoaded
 }
 
-test.describe('Central de Vendas', () => {
+// The CRM stage that stands for an old funnel stage in the admin's organization (the default pipeline).
+async function stageIdFor(orgId: string, legacyKey: string): Promise<string> {
+  const rows = await execSQL(
+    `SELECT id::text AS id FROM crm_stages WHERE organization_id = '${orgId}' AND legacy_key = '${legacyKey}' AND deleted_at IS NULL LIMIT 1`,
+  )
+  return rows[0]!.id as string
+}
+
+// A native drag the way Sortable needs it: press, a few small moves to start, then a gradual path to the target.
+// A real browser keeps firing dragover while the pointer rests on the target; Playwright fires it only on a mouse
+// move. So the drag waits for Sortable's ghost to exist, and over the target it nudges the pointer until the ghost
+// sits there: on a busy machine the first dragover can arrive before Sortable is ready and nothing else would follow.
+async function dragCard(page: Page, card: Locator, target: Locator): Promise<void> {
+  const a = (await card.boundingBox())!
+  await page.mouse.move(a.x + a.width / 2, a.y + 20)
+  await page.mouse.down()
+  await page.mouse.move(a.x + a.width / 2 + 10, a.y + 40, { steps: 5 })
+  await expect(page.locator('.sortable-ghost')).toHaveCount(1)
+  const b = (await target.boundingBox())!
+  await page.mouse.move(b.x + b.width / 2, b.y + 40, { steps: 25 })
+  let nudge = 0
+  await expect(async () => {
+    await page.mouse.move(b.x + b.width / 2 + (nudge++ % 2) * 2, b.y + 40)
+    await expect(target.locator('.sortable-ghost')).toHaveCount(1, { timeout: 250 })
+  }).toPass({ timeout: 5000 })
+  await page.mouse.up()
+}
+
+// The Central de Vendas was retired into CRM › Painel and Negócios (consolidation T9); these are its funnel checks
+// on the screen that replaced it.
+test.describe('CRM › Negócios (sales funnel)', () => {
   let api: ApiHelper
   let adminUserId: string
   let orgId: string
@@ -102,23 +131,13 @@ test.describe('Central de Vendas', () => {
     orgId = rows[0]!.org as string
   })
 
-  test('opportunity board renders the three funnel stage columns', async ({ page }) => {
+  test('the board renders a column for each stage of the default pipeline', async ({ page }) => {
     await loginAsAdmin(page)
+    await gotoDealsAndWaitLoad(page)
 
-    // Creation is triggered by the chatbot flow (Task 5), which this e2e
-    // suite does not drive end-to-end through WhatsApp webhooks — instead
-    // it exercises the board UI directly, consistent with how
-    // OccurrencesPage.ts already drives its dialog flow directly rather
-    // than simulating an inbound WhatsApp message. The board always
-    // renders its three stage columns regardless of data (SalesOpportunityBoard.vue
-    // maps STAGES to columns unconditionally), so this doesn't depend on
-    // any opportunity actually existing in this account's data.
-    await page.goto('/sales/operation')
-    await page.waitForLoadState('networkidle')
-
-    await expect(page.locator('[data-board-column="potencial"]')).toBeVisible()
-    await expect(page.locator('[data-board-column="abrir_orcamento"]')).toBeVisible()
-    await expect(page.locator('[data-board-column="direcionada"]')).toBeVisible()
+    for (const key of ['potencial', 'abrir_orcamento', 'direcionada']) {
+      await expect(page.locator(`[data-stage-id="${await stageIdFor(orgId, key)}"]`)).toBeVisible()
+    }
   })
 
   test('dragging into Direcionada without direcionamento is blocked', async ({ page }) => {
@@ -130,29 +149,21 @@ test.describe('Central de Vendas', () => {
       assignedUserId: adminUserId,
       stage: 'abrir_orcamento',
     })
+    const source = page.locator(`[data-stage-id="${await stageIdFor(orgId, 'abrir_orcamento')}"]`)
+    const direcionada = page.locator(`[data-stage-id="${await stageIdFor(orgId, 'direcionada')}"]`)
 
     await loginAsAdmin(page)
-    await gotoOperationAndWaitLoad(page)
+    await gotoDealsAndWaitLoad(page)
 
-    // Drag the seeded card from "Abrir orçamento" (a valid source stage)
-    // into "Direcionada". The backend's Task 7 guard must reject it since
-    // direcionamento is null, surfacing a toast and leaving the card put.
-    const sourceColumn = page.locator('[data-board-column="abrir_orcamento"]')
-    const card = sourceColumn.locator('[data-board-card]').filter({ hasText: contactName })
+    // The server's direcionamento guard must reject the move: a toast, the card back in its stage, never in
+    // Direcionada.
+    const card = source.locator('[data-board-card]').filter({ hasText: contactName })
     await expect(card).toBeVisible({ timeout: 10_000 })
+    await dragCard(page, card, direcionada.locator('[data-testid="stage-dropzone"]'))
 
-    const direcionadaDropzone = page.locator('[data-board-column="direcionada"] [data-board-dropzone]')
-    await card.dragTo(direcionadaDropzone)
-
-    const toast = page.locator('[data-sonner-toast]')
-    await expect(toast).toBeVisible({ timeout: 5000 })
-
-    // The failed drag must actually revert: the card stays in its original
-    // column and never lands in Direcionada.
-    await expect(sourceColumn.locator('[data-board-card]').filter({ hasText: contactName })).toBeVisible()
-    await expect(
-      page.locator('[data-board-column="direcionada"] [data-board-card]').filter({ hasText: contactName }),
-    ).toHaveCount(0)
+    await expect(page.locator('[data-sonner-toast]')).toBeVisible({ timeout: 5000 })
+    await expect(source.locator('[data-board-card]').filter({ hasText: contactName })).toBeVisible()
+    await expect(direcionada.locator('[data-board-card]').filter({ hasText: contactName })).toHaveCount(0)
   })
 
   test('marking lost requires a loss reason', async ({ page }) => {
@@ -165,12 +176,14 @@ test.describe('Central de Vendas', () => {
       stage: 'direcionada',
       direcionamento: 'whatsapp',
     })
+    const direcionada = page.locator(`[data-stage-id="${await stageIdFor(orgId, 'direcionada')}"]`)
 
     await loginAsAdmin(page)
-    await gotoOperationAndWaitLoad(page)
+    await gotoDealsAndWaitLoad(page)
 
-    // The compact card has no buttons: it opens a popup, whose "lose" action only exists for a card in "Direcionada".
-    const card = page.locator('[data-board-column="direcionada"] [data-board-card]').filter({ hasText: contactName })
+    // The compact card has no buttons: it opens a popup, whose "lose" action exists for a deal in a stage that
+    // closes deals (Direcionada).
+    const card = direcionada.locator('[data-board-card]').filter({ hasText: contactName })
     await expect(card).toBeVisible({ timeout: 10_000 })
 
     await card.click()
@@ -186,11 +199,23 @@ test.describe('Central de Vendas', () => {
     await expect(submit).toBeDisabled()
   })
 
-  // The sales dashboard was merged into /sales/operation; old links redirect.
-  test('the old sales dashboard URL lands on the unified sales screen', async ({ page }) => {
+  // Old Central de Vendas links keep working: the dashboard goes to the Painel, a deal link opens the deal in Negócios.
+  test('old Central de Vendas links land on the Painel and on the deal in Negócios', async ({ page }) => {
+    const contactName = scope.name('old-link')
+    const contact = await createContactFresh(scope.phone(), contactName)
+    const opp = await seedOpportunity({
+      orgId,
+      contactId: contact.id,
+      assignedUserId: adminUserId,
+      stage: 'abrir_orcamento',
+    })
+
     await loginAsAdmin(page)
     await page.goto('/sales/dashboard')
-    await expect(page).toHaveURL(/\/sales\/operation/)
-    await expect(page.locator('#sales-opportunities-board')).toBeVisible()
+    await expect(page).toHaveURL(/\/crm\/painel/)
+
+    await page.goto(`/sales/operation?tab=list&opportunity=${opp.id}`)
+    await expect(page).toHaveURL(/\/crm\/deals\?.*view=list/)
+    await expect(page.getByRole('dialog')).toContainText(opp.opportunityNumber, { timeout: 10_000 })
   })
 })

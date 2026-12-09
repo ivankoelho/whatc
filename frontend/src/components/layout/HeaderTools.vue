@@ -86,7 +86,7 @@ function open(it: Item) {
     unseen.value = Math.max(0, unseen.value - 1)
     salesTaskAlertsService.markOneSeen(it.s.id).catch(() => load())
   }
-  router.push({ path: '/sales/operation', query: { tab: 'board', opportunity: it.s.sales_opportunity_id } })
+  router.push({ path: '/crm/deals', query: { opportunity: it.s.sales_opportunity_id } })
 }
 
 const category = (n: OccurrenceAlert) => n.what_happened || n.category_name || t('occurrences.alerts.uncategorized')

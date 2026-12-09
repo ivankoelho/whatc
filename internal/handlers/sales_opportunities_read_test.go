@@ -136,7 +136,7 @@ func TestGetSalesOpportunity_403ForNonOwnerWithoutViewAll(t *testing.T) {
 	testutil.SetAuthContext(req, org.ID, agent.ID)
 	req.RequestCtx.SetUserValue("id", opp.ID.String())
 	require.NoError(t, app.GetSalesOpportunity(req))
-	assert.Equal(t, fasthttp.StatusForbidden, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, fasthttp.StatusNotFound, testutil.GetResponseStatusCode(req))
 }
 
 func TestGetSalesOpportunity_404ForUnknownID(t *testing.T) {
@@ -221,5 +221,5 @@ func TestListSalesOpportunityEvents_403ForNonOwnerWithoutViewAll(t *testing.T) {
 	testutil.SetAuthContext(req, org.ID, agent.ID)
 	req.RequestCtx.SetUserValue("id", opp.ID.String())
 	require.NoError(t, app.ListSalesOpportunityEvents(req))
-	assert.Equal(t, fasthttp.StatusForbidden, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, fasthttp.StatusNotFound, testutil.GetResponseStatusCode(req))
 }

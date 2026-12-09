@@ -2079,8 +2079,26 @@ export interface SalesSummary {
   valor_prospecto: number
   valor_convertido: number
   valor_perdido: number
-  /** Only with pipeline_id: open deals per stage, same scope and filters as the list. */
-  stages?: { stage_id: string; count: number; value: number }[]
+  /** Only with pipeline_id: open deals per stage, same scope and filters as the list (sla_overdue with the SLA on). */
+  stages?: { stage_id: string; count: number; value: number; sla_overdue?: number }[]
+  /** Only with the sales SLA on: open deals past their stage's SLA, computed live. */
+  sla_overdue?: number
+  /** Only with pipeline_id (C4): realized value of the period's conversions, how many are reconciled, how many not. */
+  valor_realizado?: number
+  conciliados?: number
+  conciliacao_pendente?: number
+  /** Only with interval=day|week|month (and from/to): one point per day/week/month, clipped to the period. */
+  series?: SalesSeriesPoint[]
+}
+
+export interface SalesSeriesPoint {
+  start: string
+  end: string
+  partial: boolean
+  opened: number
+  converted: number
+  converted_value: number
+  lost: number
 }
 
 export const salesOpportunitiesService = {
@@ -2091,6 +2109,9 @@ export const salesOpportunitiesService = {
     api.get<ApiEnvelope<{ targets: { id: string; name: string; unit_id?: string; unit_name?: string }[] }>>('/occurrences/forward-targets'),
   summary: (params?: Record<string, string>) =>
     api.get<ApiEnvelope<SalesSummary>>('/sales-opportunities/summary', { params }),
+  /** The Lista's PDF report: every deal of the selection and the screen filters (the list's params, no page). */
+  report: (params?: Record<string, string>) =>
+    api.get<Blob>('/sales-opportunities/report', { params, responseType: 'blob' }),
   scope: () => api.get<ApiEnvelope<SalesScopeInfo>>('/sales-opportunities/scope'),
   create: (data: { contact_id: string; interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string; stage_id?: string }) =>
     // existing: the contact already had an open deal, returned unchanged (no new deal, stage kept).
@@ -2136,7 +2157,7 @@ export interface CRMPipeline {
   stages: CRMStage[]
 }
 
-/** Body of create/update: update replaces all of these; position is create-only (omitted = last). */
+/** Body of create; position is optional (omitted = last). */
 export interface CRMStageInput {
   name: string
   color: string
@@ -2145,11 +2166,15 @@ export interface CRMStageInput {
   position?: number
 }
 
+/** Body of update: any subset of these (at least one). */
+export type CRMStagePatch = Partial<Pick<CRMStageInput, 'name' | 'color' | 'requires_direcionamento' | 'sla_days'>>
+
 export const crmService = {
   pipelines: () => api.get<ApiEnvelope<{ pipelines: CRMPipeline[] }>>('/crm/pipelines'),
   createStage: (pipelineId: string, data: CRMStageInput) =>
     api.post<ApiEnvelope<CRMStage>>(`/crm/pipelines/${pipelineId}/stages`, data),
-  updateStage: (id: string, data: CRMStageInput) => api.put<ApiEnvelope<CRMStage>>(`/crm/stages/${id}`, data),
+  /** Send only what changed (M3): an absent field is kept, sla_days null clears the SLA. */
+  updateStage: (id: string, data: CRMStagePatch) => api.put<ApiEnvelope<CRMStage>>(`/crm/stages/${id}`, data),
   /** ids: every live stage of the pipeline, in the new order. */
   reorderStages: (pipelineId: string, ids: string[]) =>
     api.put<ApiEnvelope<{ ids: string[] }>>(`/crm/pipelines/${pipelineId}/stages/order`, { ids }),

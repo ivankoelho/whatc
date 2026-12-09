@@ -36,7 +36,7 @@ func TestProcessSalesOpportunitySLA_FollowsStageSLADays(t *testing.T) {
 		o := models.SalesOpportunity{OrganizationID: org.ID, ContactID: contact.ID,
 			OpportunityNumber: "OPP-20261208-00000" + string(rune('0'+n)),
 			Stage:             enum, StageID: &stage.ID, Status: models.SalesOpportunityStatusAberta,
-			StageChangedAt: time.Now().Add(-time.Duration(daysAgo) * 24 * time.Hour)}
+			OpenedAt: time.Now().Add(-30 * 24 * time.Hour), StageChangedAt: time.Now().Add(-time.Duration(daysAgo) * 24 * time.Hour)}
 		require.NoError(t, app.DB.Create(&o).Error)
 		return o.ID
 	}
@@ -71,7 +71,7 @@ func TestProcessOrganizationSLA_SalesSwitchGatesStageSLA(t *testing.T) {
 		contact := testutil.CreateTestContact(t, app.DB, org.ID)
 		o := models.SalesOpportunity{OrganizationID: org.ID, ContactID: contact.ID, OpportunityNumber: "OPP-20261208-000001",
 			Stage: models.SalesOpportunityStageDirecionada, Status: models.SalesOpportunityStatusAberta,
-			StageChangedAt: time.Now().Add(-30 * 24 * time.Hour)}
+			OpenedAt: time.Now().Add(-30 * 24 * time.Hour), StageChangedAt: time.Now().Add(-30 * 24 * time.Hour)}
 		require.NoError(t, app.DB.Create(&o).Error)
 
 		settings := models.ChatbotSettings{OrganizationID: org.ID, SLA: models.SLAConfig{SalesOpportunityEnabled: enabled}}
@@ -106,7 +106,7 @@ func TestSalesSLA_MovesBetweenStagesWithAndWithoutSLA(t *testing.T) {
 
 	o := models.SalesOpportunity{OrganizationID: org.ID, ContactID: contact.ID, AssignedUserID: &seller.ID,
 		OpportunityNumber: "OPP-20261208-000002", Stage: models.SalesOpportunityStageDirecionada, StageID: &retorno.ID,
-		Status: models.SalesOpportunityStatusAberta, StageChangedAt: time.Now().Add(-3 * 24 * time.Hour)}
+		Status: models.SalesOpportunityStatusAberta, OpenedAt: time.Now().Add(-3 * 24 * time.Hour), StageChangedAt: time.Now().Add(-3 * 24 * time.Hour)}
 	require.NoError(t, app.DB.Create(&o).Error)
 
 	p := NewSLAProcessor(app, time.Minute)

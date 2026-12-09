@@ -790,21 +790,30 @@ func (p *SLAProcessor) processOccurrenceSLA(orgID uuid.UUID, now time.Time) {
 	}
 }
 
-// processSalesOpportunitySLA marks sla_breached=true/sla_breached_at=now for
-// open opportunities that have sat in their stage longer than the stage's
-// sla_days (CRM etapa 3; the seeded "Direcionada" keeps the old 7 days).
-// A stage without sla_days never breaches. Only marks — no auto-close, no
-// escalation, same non-objective as processOccurrenceSLA.
+// salesSLAOverdueCondition is THE sales SLA rule, written once: the summary counts it live and the processor keeps
+// the sla_breached mark in step with it. One placeholder: now. An open, live deal in a live stage with sla_days is
+// overdue when now is strictly after its reference + sla_days calendar days. The reference is the stage change, or
+// the opening when a legacy path left stage_changed_at zero/earlier. Never reads the legacy enum column.
+const salesSLAOverdueCondition = `sales_opportunities.status = '` + string(models.SalesOpportunityStatusAberta) + `'
+	AND sales_opportunities.deleted_at IS NULL
+	AND EXISTS (SELECT 1 FROM crm_stages s
+		WHERE s.id = sales_opportunities.stage_id AND s.deleted_at IS NULL AND s.sla_days IS NOT NULL
+		  AND ?::timestamptz > GREATEST(sales_opportunities.stage_changed_at, sales_opportunities.opened_at) + s.sla_days * interval '1 day')`
+
+// processSalesOpportunitySLA keeps sla_breached in step with salesSLAOverdueCondition: one UPDATE marks what is
+// now overdue, another clears what no longer is (a stage got more days or lost its SLA). Each re-checks its WHERE
+// on the locked row, so a stage move committed meanwhile (which writes sla_breached=false itself) is never undone.
+// Only the mark, its time and updated_at are written — no auto-close, no escalation.
 func (p *SLAProcessor) processSalesOpportunitySLA(orgID uuid.UUID, now time.Time) {
-	if err := p.app.DB.Exec(`
-		UPDATE sales_opportunities so
-		SET sla_breached = true, sla_breached_at = ?, updated_at = ?
-		FROM crm_stages s
-		WHERE s.id = so.stage_id AND s.deleted_at IS NULL AND s.sla_days IS NOT NULL
-		  AND so.organization_id = ? AND so.status = ? AND so.sla_breached = false AND so.deleted_at IS NULL
-		  AND so.stage_changed_at < ?::timestamptz - s.sla_days * interval '1 day'`,
-		now, now, orgID, models.SalesOpportunityStatusAberta, now).Error; err != nil {
+	if err := p.app.DB.Exec(`UPDATE sales_opportunities SET sla_breached = true, sla_breached_at = ?, updated_at = ?
+		WHERE organization_id = ? AND sla_breached = false AND `+salesSLAOverdueCondition,
+		now, now, orgID, now).Error; err != nil {
 		p.app.Log.Error("Failed to mark sales opportunity SLA breach", "error", err, "organization_id", orgID)
+	}
+	if err := p.app.DB.Exec(`UPDATE sales_opportunities SET sla_breached = false, sla_breached_at = NULL, updated_at = ?
+		WHERE organization_id = ? AND sla_breached = true AND status = ? AND NOT (`+salesSLAOverdueCondition+`)`,
+		now, orgID, models.SalesOpportunityStatusAberta, now).Error; err != nil {
+		p.app.Log.Error("Failed to clear sales opportunity SLA breach", "error", err, "organization_id", orgID)
 	}
 }
 
