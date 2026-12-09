@@ -20,7 +20,7 @@ import CrmPipelineBoard from '@/components/crm/CrmPipelineBoard.vue'
 import CrmDealsList from '@/components/crm/CrmDealsList.vue'
 import LoseSalesOpportunityDialog from '@/components/sales/LoseSalesOpportunityDialog.vue'
 
-// CRM › Negócios: the pipeline board. The Central de Vendas (/sales/operation) keeps working on the same deals.
+// CRM › Negócios: the pipeline board and list. Old Central de Vendas links (/sales/operation) redirect here.
 const { t } = useI18n()
 // D4: the office calendar (Nextcloud), exactly as the Central had it: opens in its own tab; no button until an
 // administrator has saved its address.

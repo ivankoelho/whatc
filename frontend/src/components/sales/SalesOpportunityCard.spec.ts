@@ -87,7 +87,7 @@ describe('SalesOpportunityCard (compact, opens the popup)', () => {
 
   it('has the card strings in both languages', async () => {
     const pt = (await import('@/i18n/locales/pt-BR.json')).default as unknown as { sales: Record<string, string> }
-    for (const k of ['aiBadge', 'aiBadgeTitle', 'adOriginTitle', 'adOriginUnnamed', 'meetingsTodayTitle', 'quickFilters', 'quickHasMeeting', 'quickFromAd', 'quickAI', 'quickUnassigned', 'seller', 'openedAt', 'stageChangedAt', 'phone', 'history', 'historyEmpty', 'meetingLabel']) {
+    for (const k of ['aiBadge', 'aiBadgeTitle', 'adOriginTitle', 'adOriginUnnamed', 'quickHasMeeting', 'quickFromAd', 'quickAI', 'quickUnassigned', 'seller', 'openedAt', 'stageChangedAt', 'phone', 'history', 'historyEmpty', 'meetingLabel']) {
       expect((en as unknown as { sales: Record<string, string> }).sales[k], `en ${k}`).toBeTruthy()
       expect(pt.sales[k], `pt ${k}`).toBeTruthy()
     }

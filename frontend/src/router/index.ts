@@ -202,10 +202,15 @@ const router = createRouter({
           meta: { permission: 'occurrences' }
         },
         {
+          // The Central de Vendas was retired into CRM › Painel and Negócios (consolidation T9). Old links keep
+          // every parameter (store, seller, quick filters, unknown ones); only tab goes, turned into the destination.
+          // A deal link always opens Negócios, which shows the deal whatever its situation.
           path: 'sales/operation',
-          name: 'sales-operation',
-          component: () => import('@/views/sales/SalesOperationView.vue'),
-          meta: { permission: 'sales_opportunities' }
+          redirect: to => {
+            const { tab, ...query } = to.query
+            if (tab === 'dashboard' && !query.opportunity) return { path: '/crm/painel', query }
+            return { path: '/crm/deals', query: tab === 'list' ? { view: 'list', ...query } : query }
+          }
         },
         {
           // CRM › Painel: the managerial indicators of the pipeline (consolidation T4).
@@ -215,16 +220,16 @@ const router = createRouter({
           meta: { permission: 'sales_opportunities' }
         },
         {
-          // CRM › Negócios: the pipeline board (CRM etapa 5). The Central de Vendas above stays until etapa 6.
+          // CRM › Negócios: the pipeline board and list (CRM etapa 5).
           path: 'crm/deals',
           name: 'crm-deals',
           component: () => import('@/views/crm/DealsView.vue'),
           meta: { permission: 'sales_opportunities' }
         },
         {
-          // Merged into the single sales screen; old links/bookmarks land there.
+          // The old sales dashboard: its indicators live in CRM › Painel.
           path: 'sales/dashboard',
-          redirect: '/sales/operation'
+          redirect: to => ({ path: '/crm/painel', query: to.query })
         },
         {
           path: 'analytics/agents',
@@ -510,7 +515,7 @@ const navigationOrder = [
   { path: '/chat', permission: 'chat' },
   { path: '/team-chat', permission: 'team_chat' },
   { path: '/crm/occurrences', permission: 'occurrences' },
-  { path: '/sales/operation', permission: 'sales_opportunities' },
+  { path: '/crm/deals', permission: 'sales_opportunities' },
   { path: '/knowledge', permission: 'knowledge' },
   { path: '/chatbot', permission: 'settings.chatbot', childPaths: [
     { path: '/chatbot', permission: 'settings.chatbot' },
