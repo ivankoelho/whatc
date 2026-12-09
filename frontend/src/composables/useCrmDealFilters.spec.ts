@@ -126,6 +126,23 @@ describe('useCrmDealFilters', () => {
     }
   })
 
+  it('the search term comes from ?q= and reaches filterParams', async () => {
+    route.query = reactive({ pipeline: 'p1', q: '0021' })
+    const f = useCrmDealFilters()
+    await nextTick()
+    expect(f.search.value).toBe('0021')
+    expect(f.filterParams.value).toEqual({ q: '0021' })
+  })
+
+  it('setting the search writes ?q= trimmed and drops the page; blank removes it', () => {
+    route.query = reactive({ pipeline: 'p1', view: 'list', page: '4' })
+    const f = useCrmDealFilters()
+    f.search.value = '  maria '
+    expect(replace).toHaveBeenLastCalledWith({ query: { pipeline: 'p1', view: 'list', q: 'maria' } })
+    f.search.value = '   '
+    expect(route.query).not.toHaveProperty('q')
+  })
+
   it('clearQuickFilters removes only the quick filters: store, seller and the rest stay', () => {
     route.query = reactive({ pipeline: 'p1', view: 'list', unit_id: 'u1', assigned_user_id: 's9', ai: 'true', from_ad: 'true', page: '2' })
     const f = useCrmDealFilters()

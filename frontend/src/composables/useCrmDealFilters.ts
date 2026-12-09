@@ -52,7 +52,7 @@ export const QUICK_FILTERS: { key: QuickKey; labelKey: string }[] = [
 ]
 
 /**
- * CRM deal filters (the same names as the Central de Vendas: store, seller, quick filters), kept in the URL so a
+ * CRM deal filters (the same names as the Central de Vendas: store, seller, quick filters, plus the search), kept in the URL so a
  * reload or a shared link restores them. Any filter change drops `page`, so a paged list goes back to page 1.
  */
 export function useCrmDealFilters() {
@@ -78,6 +78,11 @@ export function useCrmDealFilters() {
     get: () => q('assigned_user_id') || 'all',
     set: (v: string) => setParams({ assigned_user_id: v === 'all' ? null : v }),
   })
+  // The Negócios search box (?q=): trimmed; blank removes it.
+  const search = computed({
+    get: () => q('q'),
+    set: (v: string) => setParams({ q: v.trim() || null }),
+  })
   const quick = computed(() =>
     Object.fromEntries(QUICK_FILTERS.map(k => [k.key, q(k.key) === 'true'])) as Record<QuickKey, boolean>)
   function toggleQuick(k: QuickKey) {
@@ -91,6 +96,7 @@ export function useCrmDealFilters() {
     if (sellerFilter.value !== 'all') p.assigned_user_id = sellerFilter.value
     if (unitFilter.value !== 'all') p.unit_id = unitFilter.value
     for (const k of QUICK_FILTERS) if (quick.value[k.key]) p[k.key] = 'true'
+    if (search.value.trim()) p.q = search.value.trim()
     return prev && JSON.stringify(prev) === JSON.stringify(p) ? prev : p
   })
   // "Limpar filtros" in the Filtros menu: only the quick filters; store and seller have their own selectors.
@@ -102,5 +108,5 @@ export function useCrmDealFilters() {
   const scopeInfo = ref<SalesScopeInfo>({ scope: 'own', sellers: [], units: [] })
   salesOpportunitiesService.scope().then(r => { scopeInfo.value = r.data.data }).catch(() => {})
 
-  return { unitFilter, sellerFilter, quick, toggleQuick, filterParams, activeQuickCount, clearQuickFilters, scopeInfo }
+  return { unitFilter, sellerFilter, search, quick, toggleQuick, filterParams, activeQuickCount, clearQuickFilters, scopeInfo }
 }
