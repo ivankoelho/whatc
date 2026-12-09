@@ -4,13 +4,16 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/shridarpatil/whatomate/internal/contactutil"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // createOrRetriggerSalesOpportunity is the single entry point for opening a
@@ -36,7 +39,24 @@ import (
 // already-open opportunity must not reassign it away from whoever already
 // owns it (same "reassigning the contact never moves this opportunity"
 // invariant the chatbot path already relies on).
-func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceTransferID *uuid.UUID, source models.SalesOpportunityEventSource, interest string, estimatedValue *float64, assignedUserIDOverride *uuid.UUID, apply ...func(*models.SalesOpportunity)) (*models.SalesOpportunity, error) {
+//
+// stageID, when non-nil, is the stage a NEW opportunity starts in (the board's "+ Negócio rápido", CRM etapa 5)
+// instead of the default pipeline's first one. It must be a live stage of the contact's organization
+// (errChosenStageGone otherwise, also when it is deleted before the insert locks it); a retriggered opportunity
+// keeps its own stage.
+func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceTransferID *uuid.UUID, source models.SalesOpportunityEventSource, interest string, estimatedValue *float64, assignedUserIDOverride *uuid.UUID, stageID *uuid.UUID, apply ...func(*models.SalesOpportunity)) (*models.SalesOpportunity, bool, error) {
+	var chosen *models.CRMStage
+	if stageID != nil {
+		var s models.CRMStage
+		if err := a.DB.Where("id = ? AND organization_id = ?", *stageID, contact.OrganizationID).First(&s).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, false, errChosenStageGone
+			}
+			return nil, false, err
+		}
+		chosen = &s
+	}
+
 	var existing models.SalesOpportunity
 	err := a.DB.Where("organization_id = ? AND contact_id = ? AND status = ?",
 		contact.OrganizationID, contact.ID, models.SalesOpportunityStatusAberta).
@@ -48,12 +68,15 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 			Type:               models.SalesOpportunityEventRetriggered,
 			Source:             source,
 		}).Error; err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return &existing, nil
+		return &existing, true, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
+		return nil, false, err
+	}
+	if chosen != nil && chosen.RequiresDirecionamento && a.salesDirecionamentoEnabled(contact.OrganizationID) {
+		return nil, false, errChosenStageNeedsDirecionamento // moving there needs one too (ChangeSalesOpportunityStage)
 	}
 
 	assignedUserID := contact.AssignedUserID
@@ -71,6 +94,21 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 		EstimatedValue:   estimatedValue,
 		StageChangedAt:   time.Now(),
 	}
+	// A new opportunity starts in the first stage of the default pipeline (CRM etapa 3). With no pipeline (never
+	// the case after the boot migration) stage_id stays nil and the DB trigger maps the enum as before.
+	if stages, err := defaultPipelineStages(a.DB, contact.OrganizationID); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, false, err
+	} else if len(stages) > 0 {
+		opp.StageID = &stages[0].ID
+		opp.Stage = legacyStageFor(stages, stages[0].ID)
+	}
+	if chosen != nil {
+		stages, err := pipelineStages(a.DB, contact.OrganizationID, chosen.PipelineID)
+		if err != nil {
+			return nil, false, err
+		}
+		opp.StageID, opp.Stage = &chosen.ID, legacyStageFor(stages, chosen.ID)
+	}
 	// apply fills extra fields of a genuinely NEW opportunity (quantity, unit); like
 	// interest and value, they are ignored when an open one is merely retriggered.
 	for _, fn := range apply {
@@ -78,6 +116,23 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 	}
 
 	txErr := a.DB.Transaction(func(tx *gorm.DB) error {
+		if opp.StageID != nil {
+			err := lockLiveStage(tx, *opp.StageID)
+			if errors.Is(err, gorm.ErrRecordNotFound) && chosen != nil { // the chosen column is gone: never another one
+				return errChosenStageGone
+			}
+			if errors.Is(err, gorm.ErrRecordNotFound) { // the first stage was deleted meanwhile: take the new first one
+				stages, serr := defaultPipelineStages(tx, contact.OrganizationID)
+				if serr != nil || len(stages) == 0 {
+					return errors.Join(err, serr)
+				}
+				opp.StageID, opp.Stage = &stages[0].ID, legacyStageFor(stages, stages[0].ID)
+				err = lockLiveStage(tx, stages[0].ID)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		number, err := a.nextOpportunityNumber(tx, contact.OrganizationID, time.Now())
 		if err != nil {
 			return err
@@ -102,7 +157,7 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 			if err := a.DB.Where("organization_id = ? AND contact_id = ? AND status = ?",
 				contact.OrganizationID, contact.ID, models.SalesOpportunityStatusAberta).
 				First(&winner).Error; err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			if err := a.DB.Create(&models.SalesOpportunityEvent{
 				OrganizationID:     contact.OrganizationID,
@@ -110,14 +165,14 @@ func (a *App) createOrRetriggerSalesOpportunity(contact *models.Contact, sourceT
 				Type:               models.SalesOpportunityEventRetriggered,
 				Source:             source,
 			}).Error; err != nil {
-				return nil, err
+				return nil, false, err
 			}
-			return &winner, nil
+			return &winner, true, nil
 		}
-		return nil, txErr
+		return nil, false, txErr
 	}
 
-	return &opp, nil
+	return &opp, false, nil
 }
 
 type createSalesOpportunityRequest struct {
@@ -126,9 +181,17 @@ type createSalesOpportunityRequest struct {
 	EstimatedValue    *float64  `json:"estimated_value"`
 	EstimatedQuantity *float64  `json:"estimated_quantity"`
 	UnitOfMeasure     *string   `json:"unit_of_measure"`
+	// StageID opens the opportunity in that stage instead of the first one (CRM etapa 5, "+ Negócio rápido").
+	StageID string `json:"stage_id"`
 	// No realized_* here on purpose: nothing has been realized when an
 	// opportunity opens. They are set on conversion (or by X2 reconciliation).
 }
+
+// errChosenStageGone: the stage a new opportunity was asked to start in is not a live stage of its organization.
+var errChosenStageGone = errors.New("chosen stage is not a live stage of the organization")
+
+// errChosenStageNeedsDirecionamento: the chosen stage requires a direcionamento, which a new deal does not have yet.
+var errChosenStageNeedsDirecionamento = errors.New("chosen stage requires a direcionamento")
 
 // CreateSalesOpportunity lets an agent open a funnel entry by hand from the
 // contact's panel, instead of waiting for the chatbot's create_opportunity
@@ -164,16 +227,43 @@ func (a *App) CreateSalesOpportunity(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "unit_of_measure must be one of: UN, M, M2, KG, PCT, CX", nil, "")
 	}
 
-	opp, err := a.createOrRetriggerSalesOpportunity(contact, nil, models.SalesOpportunityEventSourceManual, req.Interest, req.EstimatedValue, &userID, func(o *models.SalesOpportunity) {
+	var stageID *uuid.UUID
+	if req.StageID != "" {
+		id, perr := uuid.Parse(req.StageID)
+		if perr != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid stage_id", nil, "")
+		}
+		stageID = &id
+	}
+
+	opp, existing, err := a.createOrRetriggerSalesOpportunity(contact, nil, models.SalesOpportunityEventSourceManual, req.Interest, req.EstimatedValue, &userID, stageID, func(o *models.SalesOpportunity) {
 		o.EstimatedQuantity = req.EstimatedQuantity
 		o.UnitOfMeasure = unit
 	})
+	if errors.Is(err, errChosenStageGone) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "stage_id must be a live stage of this organization", nil, "")
+	}
+	if errors.Is(err, errChosenStageNeedsDirecionamento) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "This stage requires a direcionamento; create the deal in an earlier stage", nil, "")
+	}
 	if err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create opportunity", nil, "")
 	}
 
+	// The contact's open deal belongs to someone the caller cannot see: a fixed 409 with no data (M6). Checked once,
+	// here, so the pre-check and the unique-index fallback (the race loser) answer the same. The retriggered event stays
+	// on the deal for its owner; it names no one and carries nothing of this request.
+	if existing && !a.canSeeSalesOpportunity(opp, userID, orgID) {
+		return r.SendErrorEnvelope(fasthttp.StatusConflict, "This contact already has an open deal", nil, "")
+	}
+
 	a.DB.Preload("Contact").First(opp, "id = ?", opp.ID)
-	return r.SendEnvelope(opp)
+	// existing (additive): the contact already had an open deal, returned unchanged. The CRM board uses it to say so
+	// and open that deal instead of showing a "new" card.
+	return r.SendEnvelope(struct {
+		*models.SalesOpportunity
+		Existing bool `json:"existing"`
+	}{opp, existing})
 }
 
 // assignOpenSalesOpportunityToAgent mirrors, for a contact's open funnel
@@ -295,7 +385,33 @@ func filterSalesOpportunities(query *gorm.DB, db *gorm.DB, r *fastglue.Request) 
 	if string(args.Peek("has_meeting")) == "true" {
 		query = query.Where("EXISTS (SELECT 1 FROM ai_appointment_offers m WHERE m.contact_id = sales_opportunities.contact_id AND m.organization_id = sales_opportunities.organization_id AND m.status = ? AND m.booked_start > now() AND m.deleted_at IS NULL)", models.AIAppointmentBooked)
 	}
-	return query
+	return searchSalesOpportunities(query, string(args.Peek("q")))
+}
+
+// searchSalesOpportunities is the Negócios search box: the term anywhere in the deal number, NF, order or XProcess
+// order, or in the contact's name; a term of 3+ digits and no letters also in the contact's phone or CPF/CNPJ (stored digits-only, so
+// a masked "(11) 98765" or "529.982" still matches). % and _ are literal. The contact may be soft-deleted: the deal
+// is still found by its own fields. Applied after the scope, so it never widens what the caller sees.
+func searchSalesOpportunities(query *gorm.DB, raw string) *gorm.DB {
+	term := strings.TrimSpace(raw)
+	if term == "" {
+		return query
+	}
+	if r := []rune(term); len(r) > 100 { // by rune: a byte cut could split a character and break the query
+		term = string(r[:100])
+	}
+	like := "%" + escapeLike(term) + "%"
+	contact := "c.profile_name ILIKE ?"
+	args := []any{like, like, like, like, like}
+	// Only a term without letters is a phone or CPF/CNPJ: "NF-7781" is a code, and its digits alone would match
+	// unrelated customers' phones.
+	if digits := contactutil.NormalizePhone(term); len(digits) >= 3 && !strings.ContainsFunc(term, unicode.IsLetter) {
+		contact += " OR c.phone_number LIKE ? OR c.cpfcnpj LIKE ?"
+		args = append(args, "%"+digits+"%", "%"+digits+"%")
+	}
+	return query.Where(`sales_opportunities.opportunity_number ILIKE ? OR sales_opportunities.invoice_number ILIKE ?
+		OR sales_opportunities.order_number ILIKE ? OR sales_opportunities.xprocess_num_pedido ILIKE ?
+		OR EXISTS (SELECT 1 FROM contacts c WHERE c.id = sales_opportunities.contact_id AND (`+contact+`))`, args...)
 }
 
 // loadAuthorizedSalesOpportunity resolves {id} from the route and applies the
@@ -312,8 +428,9 @@ func (a *App) loadAuthorizedSalesOpportunity(r *fastglue.Request, orgID, userID 
 	if err != nil {
 		return nil, errEnvelopeSent
 	}
+	// Out of scope answers exactly like a missing id (findByIDAndOrg's 404): a 403 would confirm the deal exists (M6).
 	if !a.canSeeSalesOpportunity(opp, userID, orgID) {
-		_ = r.SendErrorEnvelope(fasthttp.StatusForbidden, "Insufficient permissions", nil, "")
+		_ = r.SendErrorEnvelope(fasthttp.StatusNotFound, "Sales opportunity not found", nil, "")
 		return nil, errEnvelopeSent
 	}
 	return opp, nil
@@ -331,6 +448,37 @@ func (a *App) canSeeSalesOpportunity(opp *models.SalesOpportunity, userID, orgID
 	}
 }
 
+// salesListQuery is the Lista's criteria, shared by the list and its PDF report so both always hold the same
+// deals: this organization, the caller's scope (from the server, never from the request), the screen filters
+// (seller, store, quick filters) and the selection (stage, situation, contact). Contact and seller name are
+// preloaded, the seller trimmed to what the screens show. A non-empty second value is a 400 message.
+func (a *App) salesListQuery(r *fastglue.Request, orgID, userID uuid.UUID) (*gorm.DB, string) {
+	query := a.DB.Model(&models.SalesOpportunity{}).Preload("Contact").
+		Preload("AssignedUser", func(db *gorm.DB) *gorm.DB { return db.Select("id", "full_name") }).
+		Where("sales_opportunities.organization_id = ?", orgID)
+	query = a.visibleSalesOpportunities(query, userID, orgID)
+	query = filterSalesOpportunities(query, a.DB, r)
+
+	args := r.RequestCtx.QueryArgs()
+	if stage := string(args.Peek("stage")); stage != "" {
+		query = query.Where("sales_opportunities.stage = ?", stage)
+	}
+	if raw := string(args.Peek("stage_id")); raw != "" {
+		stageID, err := uuid.Parse(raw)
+		if err != nil {
+			return nil, "Invalid stage_id"
+		}
+		query = query.Where("sales_opportunities.stage_id = ?", stageID)
+	}
+	if status := string(args.Peek("status")); status != "" {
+		query = query.Where("sales_opportunities.status = ?", status)
+	}
+	if contactID := string(args.Peek("contact_id")); contactID != "" {
+		query = query.Where("sales_opportunities.contact_id = ?", contactID)
+	}
+	return query, ""
+}
+
 // ListSalesOpportunities lists opportunities visible to the caller, optionally
 // filtered by stage, status, contact, seller or store.
 func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
@@ -340,22 +488,19 @@ func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
 	}
 
 	pg := parsePaginationWithDefaults(r, 30, 100)
-	// AssignedUser trimmed to what the card shows (the seller's name), so the
-	// list never ships a user row's other fields.
-	query := a.DB.Model(&models.SalesOpportunity{}).Preload("Contact").
-		Preload("AssignedUser", func(db *gorm.DB) *gorm.DB { return db.Select("id", "full_name") }).
-		Where("sales_opportunities.organization_id = ?", orgID)
-	query = a.visibleSalesOpportunities(query, userID, orgID)
-	query = filterSalesOpportunities(query, a.DB, r)
-
-	if stage := string(r.RequestCtx.QueryArgs().Peek("stage")); stage != "" {
-		query = query.Where("sales_opportunities.stage = ?", stage)
+	// The boards' "load more" sends before=<opened_at>,<id> of the last deal they received: the next page is the
+	// deals after it in the list order, whatever moved in or out above it meanwhile. Without it, page/limit as always.
+	var cursor *salesListCursor
+	if raw := string(r.RequestCtx.QueryArgs().Peek("before")); raw != "" {
+		c, ok := parseSalesListCursor(raw)
+		if !ok {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid before", nil, "")
+		}
+		cursor = &c
 	}
-	if status := string(r.RequestCtx.QueryArgs().Peek("status")); status != "" {
-		query = query.Where("sales_opportunities.status = ?", status)
-	}
-	if contactID := string(r.RequestCtx.QueryArgs().Peek("contact_id")); contactID != "" {
-		query = query.Where("sales_opportunities.contact_id = ?", contactID)
+	query, bad := a.salesListQuery(r, orgID, userID)
+	if bad != "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, bad, nil, "")
 	}
 
 	var total int64
@@ -364,8 +509,22 @@ func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
 	}
 
 	var opportunities []models.SalesOpportunity
-	if err := query.Order("opened_at DESC").Offset(pg.Offset).Limit(pg.Limit).Find(&opportunities).Error; err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list sales opportunities", nil, "")
+	ordered := query.Order("sales_opportunities.opened_at DESC, sales_opportunities.id DESC")
+	var hasMore bool
+	if cursor != nil {
+		// After every filter and the scope above; one extra row tells whether anything follows.
+		if err := ordered.Where("(sales_opportunities.opened_at, sales_opportunities.id) < (?, ?)", cursor.openedAt, cursor.id).
+			Limit(pg.Limit + 1).Find(&opportunities).Error; err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list sales opportunities", nil, "")
+		}
+		if hasMore = len(opportunities) > pg.Limit; hasMore {
+			opportunities = opportunities[:pg.Limit]
+		}
+	} else {
+		if err := ordered.Offset(pg.Offset).Limit(pg.Limit).Find(&opportunities).Error; err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list sales opportunities", nil, "")
+		}
+		hasMore = int64(pg.Offset+len(opportunities)) < total
 	}
 
 	a.enrichOpportunities(orgID, opportunities)
@@ -373,8 +532,31 @@ func (a *App) ListSalesOpportunities(r *fastglue.Request) error {
 	return r.SendEnvelope(map[string]any{
 		"opportunities": opportunities,
 		"total":         total,
-		"has_more":      int64(pg.Offset+len(opportunities)) < total,
+		"has_more":      hasMore,
 	})
+}
+
+// salesListCursor is the position after which the next board page starts: the last deal's opened_at and id.
+type salesListCursor struct {
+	openedAt time.Time
+	id       uuid.UUID
+}
+
+// parseSalesListCursor reads "<RFC 3339 opened_at>,<uuid>", the two fields of a deal as the API sends them.
+func parseSalesListCursor(raw string) (salesListCursor, bool) {
+	at, id, ok := strings.Cut(raw, ",")
+	if !ok {
+		return salesListCursor{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, at)
+	if err != nil {
+		return salesListCursor{}, false
+	}
+	u, err := uuid.Parse(id)
+	if err != nil {
+		return salesListCursor{}, false
+	}
+	return salesListCursor{openedAt: t, id: u}, true
 }
 
 // GetSalesOpportunity returns one opportunity's detail.
@@ -387,22 +569,20 @@ func (a *App) GetSalesOpportunity(r *fastglue.Request) error {
 	if err != nil {
 		return nil
 	}
-	one := []models.SalesOpportunity{*opp}
-	a.enrichOpportunities(orgID, one)
-	*opp = one[0]
-	return r.SendEnvelope(opp)
+	return a.sendOpportunity(r, orgID, opp)
 }
 
 type changeSalesOpportunityStageRequest struct {
-	Stage string `json:"stage"`
+	// StageID is the CRM stage (etapa 3). Stage is the legacy enum, still accepted and translated through the
+	// pipeline's legacy_key; when both come, StageID wins.
+	StageID *uuid.UUID `json:"stage_id"`
+	Stage   string     `json:"stage"`
 }
 
-// ChangeSalesOpportunityStage advances potencial -> abrir_orcamento ->
-// direcionada. Entering "direcionada" requires direcionamento to already be
-// set (spec §5) and stamps stage_changed_at, the SLA clock's base (spec §6).
-// Leaving direcionada clears sla_breached back to false since the SLA clock
-// only runs while the opportunity sits in direcionada (Task 9 depends on
-// this reset).
+// ChangeSalesOpportunityStage moves an open opportunity to another stage of its pipeline, writing stage_id and the
+// legacy enum together. The rules once tied to "direcionada" come from the target stage: requires_direcionamento
+// (still gated by the organization's switch) and, in the SLA processor, sla_days. Every move stamps
+// stage_changed_at, the SLA clock's base, and clears sla_breached: the clock is per stage.
 func (a *App) ChangeSalesOpportunityStage(r *fastglue.Request) error {
 	orgID, userID, err := a.requireAuth(r, models.ResourceSalesOpportunities, models.ActionWrite)
 	if err != nil {
@@ -420,50 +600,94 @@ func (a *App) ChangeSalesOpportunityStage(r *fastglue.Request) error {
 	if err := a.decodeRequest(r, &req); err != nil {
 		return nil
 	}
-	newStage := models.SalesOpportunityStage(req.Stage)
-	if newStage != models.SalesOpportunityStagePotencial &&
-		newStage != models.SalesOpportunityStageAbrirOrcamento &&
-		newStage != models.SalesOpportunityStageDirecionada {
+
+	// The opportunity's pipeline: the one its current stage belongs to, else the default.
+	var stages []models.CRMStage
+	var current models.CRMStage
+	if opp.StageID != nil && a.DB.Where("id = ? AND organization_id = ?", *opp.StageID, orgID).First(&current).Error == nil {
+		stages, err = pipelineStages(a.DB, orgID, current.PipelineID)
+	} else {
+		stages, err = defaultPipelineStages(a.DB, orgID)
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to load stages", nil, "")
+	}
+
+	var target *models.CRMStage
+	for i := range stages {
+		s := &stages[i]
+		if (req.StageID != nil && s.ID == *req.StageID) ||
+			(req.StageID == nil && req.Stage != "" && s.LegacyKey != nil && string(*s.LegacyKey) == req.Stage) {
+			target = s
+			break
+		}
+	}
+	if target == nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid stage", nil, "")
 	}
-	if newStage == models.SalesOpportunityStageDirecionada && opp.Direcionamento == nil && a.salesDirecionamentoEnabled(orgID) {
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "direcionamento is required before entering direcionada", nil, "")
-	}
+	requireDirecionamento := target.RequiresDirecionamento && a.salesDirecionamentoEnabled(orgID)
 
-	// Resending the stage the opportunity is already in is a no-op, not a
-	// transition: without this guard it would restamp stage_changed_at with
-	// now() (the SLA clock's base, spec §6) even though the opportunity never
-	// left the stage, and log a spurious "X → X" stage_changed event. Mirrors
-	// ChangeOccurrenceStage's identical guard in occurrences.go.
-	if newStage == opp.Stage {
-		return a.sendOpportunity(r, orgID, opp)
-	}
-
-	fromStage := opp.Stage
-	now := time.Now()
-	updates := map[string]any{"stage": newStage, "stage_changed_at": now}
-	if newStage != models.SalesOpportunityStageDirecionada {
-		updates["sla_breached"] = false
-	}
-	// Finding 8 (TOCTOU): re-check status=aberta atomically in the WHERE
-	// clause instead of trusting the Go-level read above — a concurrent
-	// convert/lose landing between that read and this write must not let a
-	// closed opportunity's stage silently change.
-	result := a.DB.Model(&models.SalesOpportunity{}).
-		Where("id = ? AND status = ?", opp.ID, models.SalesOpportunityStatusAberta).
-		Updates(updates)
-	if result.Error != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to change stage", nil, "")
-	}
-	if result.RowsAffected == 0 {
+	// One transaction with the row locked: two concurrent moves are serialized, so each one reads the stage the
+	// other left (the event's "from" is never stale), a convert/lose landing meanwhile is seen, and the move and its
+	// event are written together or not at all. stage and stage_id go in the same UPDATE, so they never diverge.
+	errNotOpen := errors.New("not open")
+	errNeedsDirecionamento := errors.New("direcionamento required")
+	errStageGone := errors.New("stage deleted")
+	noop := false
+	txErr := a.DB.Transaction(func(tx *gorm.DB) error {
+		// The target stage before the deal (lock order of DeleteCRMStage): a stage deleted meanwhile is refused.
+		if err := lockLiveStage(tx, target.ID); errors.Is(err, gorm.ErrRecordNotFound) {
+			return errStageGone
+		} else if err != nil {
+			return err
+		}
+		// Re-read under the lock: a delete that just committed may have moved a legacy key.
+		stages, err := pipelineStages(tx, orgID, target.PipelineID)
+		if err != nil {
+			return err
+		}
+		var cur models.SalesOpportunity
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "status", "stage", "stage_id", "direcionamento").
+			First(&cur, "id = ?", opp.ID).Error; err != nil {
+			return err
+		}
+		if cur.Status != models.SalesOpportunityStatusAberta {
+			return errNotOpen
+		}
+		if requireDirecionamento && cur.Direcionamento == nil {
+			return errNeedsDirecionamento
+		}
+		// Resending the stage the opportunity is already in is a no-op, not a transition: it must not restamp
+		// stage_changed_at (the SLA clock's base) nor log a spurious "X → X" event. Mirrors ChangeOccurrenceStage.
+		if cur.StageID != nil && *cur.StageID == target.ID {
+			noop = true
+			return nil
+		}
+		newStage := legacyStageFor(stages, target.ID)
+		if err := tx.Model(&models.SalesOpportunity{}).Where("id = ?", cur.ID).Updates(map[string]any{
+			"stage": newStage, "stage_id": target.ID, "stage_changed_at": time.Now(), "sla_breached": false,
+		}).Error; err != nil {
+			return err
+		}
+		// Stage names are snapshotted by the event trigger from the ids.
+		return tx.Create(&models.SalesOpportunityEvent{
+			OrganizationID: orgID, SalesOpportunityID: cur.ID, Type: models.SalesOpportunityEventStageChanged,
+			FromStage: &cur.Stage, ToStage: &newStage, FromStageID: cur.StageID, ToStageID: &target.ID,
+			Source: models.SalesOpportunityEventSourceManual, CreatedByID: &userID,
+		}).Error
+	})
+	switch {
+	case errors.Is(txErr, errNotOpen):
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Only open opportunities can change stage", nil, "")
-	}
-	if err := a.DB.Create(&models.SalesOpportunityEvent{
-		OrganizationID: orgID, SalesOpportunityID: opp.ID, Type: models.SalesOpportunityEventStageChanged,
-		FromStage: &fromStage, ToStage: &newStage, Source: models.SalesOpportunityEventSourceManual,
-		CreatedByID: &userID,
-	}).Error; err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to record event", nil, "")
+	case errors.Is(txErr, errStageGone):
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid stage", nil, "")
+	case errors.Is(txErr, errNeedsDirecionamento):
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "direcionamento is required before entering this stage", nil, "")
+	case txErr != nil:
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to change stage", nil, "")
+	case noop:
+		return a.sendOpportunity(r, orgID, opp)
 	}
 
 	a.DB.First(opp, "id = ?", opp.ID)
@@ -549,6 +773,8 @@ type updateSalesOpportunityDetailsRequest struct {
 type salesFeatures struct {
 	XProcess       bool `json:"xprocess"`
 	Direcionamento bool `json:"direcionamento"`
+	// SLA: the organization's sales SLA switch (the stage editor warns that sla_days do nothing while it is off).
+	SLA bool `json:"sla"`
 }
 
 // salesDirecionamentoEnabled: on unless the organization turned it off (the default keeps the retail flow as it was).
@@ -572,7 +798,11 @@ func (a *App) GetSalesFeatures(r *fastglue.Request) error {
 	}
 	var n int64
 	a.DB.Model(&models.XProcessIntegration{}).Where("organization_id = ? AND is_active = ?", orgID, true).Count(&n)
-	return r.SendEnvelope(salesFeatures{XProcess: n > 0, Direcionamento: a.salesDirecionamentoEnabled(orgID)})
+	sla := false
+	if s, err := a.getChatbotSettingsCached(orgID, ""); err == nil {
+		sla = s.SLA.SalesOpportunityEnabled
+	}
+	return r.SendEnvelope(salesFeatures{XProcess: n > 0, Direcionamento: a.salesDirecionamentoEnabled(orgID), SLA: sla})
 }
 
 // validateSalesQuantities checks the numeric fields of a request and returns the

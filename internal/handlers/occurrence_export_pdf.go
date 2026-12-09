@@ -12,14 +12,16 @@ import (
 // need a PDF library; it is not a layout engine.
 
 type pdfDoc struct {
-	pages   [][]string // content-stream lines per page
-	cur     []string
-	y       float64
-	title   string
-	footer  string
-	org     string // when set, pages carry the organization identity and a coloured top rule
-	ref     string // reference code shown in the page header
-	pageNum int
+	pages     [][]string // content-stream lines per page
+	cur       []string
+	y         float64
+	title     string
+	footer    string
+	org       string // when set, pages carry the organization identity and a coloured top rule
+	ref       string // reference code shown in the page header
+	kind      string // what the page header calls the document; empty is the case report
+	landscape bool   // A4 deitada (842 x 595); retrato quando false
+	pageNum   int
 }
 
 const (
@@ -41,7 +43,8 @@ func (d *pdfDoc) newPage() {
 	}
 	d.pageNum++
 	d.cur = nil
-	d.y = pdfH - pdfMargin
+	_, h := d.pageSize()
+	d.y = h - pdfMargin
 }
 
 // winAnsi converts UTF-8 to the single-byte encoding the font uses; what it cannot draw becomes "?".
@@ -164,12 +167,13 @@ func (d *pdfDoc) bytes() []byte {
 	obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
 	obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
 	obj("<< /Producer (WhatC) >>")
+	pdfW, pdfH := d.pageSize()
 	for i, lines := range pages {
 		var header string
 		if d.org != "" {
 			pg := fmt.Sprintf("Página %d de %d", i+1, len(pages))
 			header = fmt.Sprintf("%.3f %.3f %.3f rg 0 %.0f %.0f 6 re f\n", colAccent[0], colAccent[1], colAccent[2], pdfH-6, pdfW) +
-				fmt.Sprintf("BT /F2 8 Tf 0.10 0.12 0.15 rg %.1f %.1f Td (%s) Tj ET\n", pdfMargin, pdfH-24, pdfEscape(winAnsi(d.org+"  |  Relatório de ocorrência"))) +
+				fmt.Sprintf("BT /F2 8 Tf 0.10 0.12 0.15 rg %.1f %.1f Td (%s) Tj ET\n", pdfMargin, pdfH-24, pdfEscape(winAnsi(d.org+"  |  "+d.kindLabel()))) +
 				fmt.Sprintf("BT /F1 8 Tf 0.42 0.45 0.50 rg %.1f %.1f Td (%s) Tj ET\n", pdfW-pdfMargin-textWidth(d.ref, 8, false), pdfH-24, pdfEscape(winAnsi(d.ref))) +
 				fmt.Sprintf("BT /F1 7.5 Tf 0.42 0.45 0.50 rg %.1f %.1f Td (%s) Tj ET\n", pdfMargin, 24.0, pdfEscape(winAnsi(d.footer))) +
 				fmt.Sprintf("BT /F1 7.5 Tf 0.42 0.45 0.50 rg %.1f %.1f Td (%s) Tj ET\n", pdfW-pdfMargin-textWidth(pg, 7.5, false), 24.0, pdfEscape(winAnsi(pg)))
@@ -189,4 +193,33 @@ func (d *pdfDoc) bytes() []byte {
 	}
 	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R /Info 5 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets)+1, xref)
 	return buf.Bytes()
+}
+
+// kindLabel is the document name the page header shows.
+func (d *pdfDoc) kindLabel() string {
+	if d.kind != "" {
+		return d.kind
+	}
+	return "Relatório de ocorrência"
+}
+
+// pageSize is the page's width and height in points: A4 upright, or lying down for a landscape document.
+func (d *pdfDoc) pageSize() (float64, float64) {
+	if d.landscape {
+		return pdfH, pdfW
+	}
+	return pdfW, pdfH
+}
+
+// setLandscape turns the document to A4 landscape; call it before drawing anything.
+func (d *pdfDoc) setLandscape() {
+	d.landscape = true
+	_, h := d.pageSize()
+	d.y = h - pdfMargin
+}
+
+// contentW is the width between the side margins.
+func (d *pdfDoc) contentW() float64 {
+	w, _ := d.pageSize()
+	return w - 2*pdfMargin
 }

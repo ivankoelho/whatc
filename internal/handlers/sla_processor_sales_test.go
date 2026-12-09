@@ -24,7 +24,7 @@ func TestProcessSalesOpportunitySLA_MarksBreachedPastSevenDaysInDirecionada(t *t
 	opp := models.SalesOpportunity{
 		OrganizationID: org.ID, ContactID: contact.ID, OpportunityNumber: "OPP-20260909-000001",
 		Stage: models.SalesOpportunityStageDirecionada, Status: models.SalesOpportunityStatusAberta,
-		StageChangedAt: old,
+		OpenedAt: old, StageChangedAt: old,
 	}
 	require.NoError(t, app.DB.Create(&opp).Error)
 
@@ -46,7 +46,7 @@ func TestProcessSalesOpportunitySLA_LeavingDirecionadaStopsShowingBreached(t *te
 	opp := models.SalesOpportunity{
 		OrganizationID: org.ID, ContactID: contact.ID, OpportunityNumber: "OPP-20260909-000001",
 		Stage: models.SalesOpportunityStageDirecionada, Status: models.SalesOpportunityStatusAberta,
-		StageChangedAt: old, SLABreached: true,
+		OpenedAt: old, StageChangedAt: old, SLABreached: true,
 	}
 	require.NoError(t, app.DB.Create(&opp).Error)
 
@@ -120,7 +120,7 @@ func TestProcessSalesOpportunitySLA_DoesNotRewriteAlreadyBreached(t *testing.T) 
 	opp := models.SalesOpportunity{
 		OrganizationID: org.ID, ContactID: contact.ID, OpportunityNumber: "OPP-20260910-000001",
 		Stage: models.SalesOpportunityStageDirecionada, Status: models.SalesOpportunityStatusAberta,
-		StageChangedAt: old, SLABreached: true, SLABreachedAt: &firstBreach,
+		OpenedAt: old, StageChangedAt: old, SLABreached: true, SLABreachedAt: &firstBreach,
 	}
 	require.NoError(t, app.DB.Create(&opp).Error)
 

@@ -102,6 +102,9 @@ const (
 	ResourceUnits                   = "units"
 	ResourceDepartments             = "departments"
 	ResourceSalesOpportunities      = "sales_opportunities"
+	// CRM comercial (pipeline de vendas). Separado de occurrences.* (Protocolos) de propósito.
+	ResourceCRMStages    = "crm.stages"
+	ResourceCRMPipelines = "crm.pipelines"
 	ResourceXProcessIntegration     = "xprocess_integration"
 	ResourceKnowledge               = "knowledge"
 	ResourceAITools                 = "ai_tools"
@@ -365,6 +368,16 @@ func DefaultPermissions() []Permission {
 		// conceder isso a um papel customizado não teria efeito) — existe só
 		// para aparecer no catálogo/tela de Roles.
 		{Resource: ResourceSalesOpportunities, Action: ActionDelete, Description: "Permanently delete sales opportunities (super admin only)"},
+
+		// CRM comercial — etapas do pipeline. Ler as etapas pela API é coberto por
+		// sales_opportunities:read (o quadro não renderiza sem elas); crm.stages:read
+		// governa ver a configuração. Mover negócios entre etapas é sales_opportunities:write,
+		// independente destas: gerir etapas não dá acesso a negócios e vice-versa.
+		{Resource: ResourceCRMStages, Action: ActionRead, Description: "View the CRM pipeline stage configuration"},
+		{Resource: ResourceCRMStages, Action: ActionWrite, Description: "Create, rename, recolor, reorder and configure CRM stages"},
+		{Resource: ResourceCRMStages, Action: ActionDelete, Description: "Delete CRM stages (moving their deals to another stage)"},
+		// Reservada: criar e renomear pipelines (ainda sem endpoint). Só o admin recebe.
+		{Resource: ResourceCRMPipelines, Action: ActionWrite, Description: "Create and rename CRM pipelines"},
 	}
 }
 
@@ -438,6 +451,8 @@ func SystemRolePermissions() map[string][]string {
 		"outgoing_calls:read", "outgoing_calls:write",
 		// Central de Vendas: o gestor enxerga o funil inteiro, igual a conversations:view_all
 		"sales_opportunities:read", "sales_opportunities:write", "sales_opportunities:view_all",
+		// CRM comercial: o gestor também administra as etapas do pipeline (não os pipelines)
+		"crm.stages:read", "crm.stages:write", "crm.stages:delete",
 	}
 
 	agentPermissions := []string{
@@ -468,6 +483,8 @@ func SystemRolePermissions() map[string][]string {
 		"outgoing_calls:read", "outgoing_calls:write",
 		// Central de Vendas: o agente usa a própria carteira
 		"sales_opportunities:read", "sales_opportunities:write",
+		// CRM comercial: vê a configuração das etapas, não a altera
+		"crm.stages:read",
 	}
 
 	return map[string][]string{

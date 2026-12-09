@@ -156,8 +156,11 @@ func GetMigrationModels() []MigrationModel {
 		{"Occurrence", &models.Occurrence{}},
 		{"OccurrenceEvent", &models.OccurrenceEvent{}},
 		{"OccurrenceCounter", &models.OccurrenceCounter{}},
+		{"CRMPipeline", &models.CRMPipeline{}},
+		{"CRMStage", &models.CRMStage{}},
 		{"SalesOpportunity", &models.SalesOpportunity{}},
 		{"SalesOpportunityEvent", &models.SalesOpportunityEvent{}},
+		{"SalesTaskAlert", &models.SalesTaskAlert{}},
 		{"SalesOpportunityCounter", &models.SalesOpportunityCounter{}},
 		{"OccurrenceProcessMessage", &models.OccurrenceProcessMessage{}},
 		{"OccurrenceDocument", &models.OccurrenceDocument{}},
@@ -320,6 +323,12 @@ func RunMigrationWithProgress(db *gorm.DB, adminCfg *config.DefaultAdminConfig) 
 		return err
 	}
 
+	// CRM default pipeline for every org + stage_id backfill (aborts if any opportunity is left without a stage)
+	if err := EnsureCRMPipelines(silentDB); err != nil {
+		fmt.Printf("\n  \033[31m✗ Failed to set up CRM pipelines\033[0m\n\n")
+		return err
+	}
+
 	// Classify existing sales teams and departments by name, once, when the commercial flag is introduced
 	if err := ApplyCommercialBackfill(silentDB, commercialExisted); err != nil {
 		fmt.Println("Failed to backfill commercial departments")
@@ -344,7 +353,7 @@ func repeatChar(char string, n int) string {
 // getIndexes returns all index creation SQL statements
 func getIndexes() []string {
 	// Both the server migration and CreateIndexes (used by tests) read THIS list.
-	return append(coreIndexes(), knowledge.SchemaSQL...)
+	return append(append(coreIndexes(), crmPipelineSchema()...), knowledge.SchemaSQL...)
 }
 
 func coreIndexes() []string {
@@ -462,7 +471,10 @@ func coreIndexes() []string {
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_team_members_unique ON team_members(team_id, user_id) WHERE deleted_at IS NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id)`,
 		// Custom roles indexes
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_roles_org_name ON custom_roles(organization_id, name)`,
+		// Names are unique among live roles only: deletion is soft, and the boot recreates a preset the admin
+		// deleted under its original name (SeedTeamProfilesForOrg). The old full index aborted that migration.
+		`DROP INDEX IF EXISTS idx_custom_roles_org_name`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_roles_org_name_live ON custom_roles(organization_id, name) WHERE deleted_at IS NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_custom_roles_org_system ON custom_roles(organization_id, is_system)`,
 		`CREATE INDEX IF NOT EXISTS idx_custom_roles_org_default ON custom_roles(organization_id, is_default) WHERE is_default = true`,
 		// GIN index for JSONB tag filtering

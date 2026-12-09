@@ -126,6 +126,7 @@ func runMigrations(db *gorm.DB) error {
 		&models.UserAvailabilityLog{},
 		&models.UserSessionEvent{},
 		&models.OccurrenceAlert{},
+		&models.SalesTaskAlert{},
 		&models.AgentPresenceLog{},
 		&models.AgentTransferAssignment{},
 		// WhatsApp models
@@ -184,6 +185,8 @@ func runMigrations(db *gorm.DB) error {
 		&models.OccurrenceEvent{},
 		&models.OccurrenceCounter{},
 		// Sales opportunity — funil de vendas
+		&models.CRMPipeline{},
+		&models.CRMStage{},
 		&models.SalesOpportunity{},
 		&models.SalesOpportunityEvent{},
 		&models.SalesOpportunityCounter{},
@@ -311,6 +314,8 @@ func cleanupTables(db *gorm.DB) {
 		"sales_opportunity_counters",
 		"sales_opportunity_events",
 		"sales_opportunities",
+		"crm_stages",
+		"crm_pipelines",
 		// Help Desk — unidade e departamento
 		"departments",
 		"units",

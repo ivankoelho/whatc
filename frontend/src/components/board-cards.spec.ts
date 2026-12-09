@@ -15,7 +15,7 @@ import SalesOpportunityCard from './sales/SalesOpportunityCard.vue'
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false })
 const global = {
   plugins: [i18n],
-  stubs: { RouterLink: true, XProcessLinkForm: true, SalesOpportunityDetailsDialog: true, MoneyInput: true },
+  stubs: { RouterLink: true, XProcessLinkForm: true, MoneyInput: true },
 }
 
 function expectSingleCardRoot(el: Node) {

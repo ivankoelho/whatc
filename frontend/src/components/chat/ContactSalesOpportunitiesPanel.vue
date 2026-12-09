@@ -156,7 +156,7 @@ defineExpose({ refresh: load })
       <RouterLink
         v-for="opp in opportunities"
         :key="opp.id"
-        to="/sales/operation"
+        to="/crm/deals"
         class="block p-3 rounded-md border bg-muted/50 hover:bg-muted transition-colors"
       >
         <div class="flex items-center justify-between gap-2">
