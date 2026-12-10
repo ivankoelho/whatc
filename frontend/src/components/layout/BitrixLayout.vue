@@ -311,10 +311,10 @@ const handleLogout = async () => {
         </nav>
 
         <HeaderTools />
-        <WallpaperPicker />
+        <span class="contents max-md:hidden"><WallpaperPicker /></span>
         <!-- clock and avatar share one pill -->
-        <div class="flex shrink-0 items-center gap-2 rounded-full bg-black/25 py-0.5 pl-3 pr-0.5" data-testid="clock-avatar-pill">
-          <HeaderClock />
+        <div class="flex shrink-0 items-center gap-2 rounded-full bg-black/25 py-0.5 pl-3 pr-0.5 max-md:pl-0.5" data-testid="clock-avatar-pill">
+          <HeaderClock class="max-md:hidden" />
           <UserMenu collapsed @logout="handleLogout" />
         </div>
       </header>

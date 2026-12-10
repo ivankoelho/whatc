@@ -296,7 +296,7 @@ const issueLabel = (i: Issue) => `${i.account}: ${t('aiAgents.issues.' + i.probl
                 <div class="space-y-2">
                   <Label>{{ $t('aiAgents.defaultAgent') }}</Label>
                   <Select v-model="defaultAgentId">
-                    <SelectTrigger data-testid="default-agent"><SelectValue /></SelectTrigger>
+                    <SelectTrigger data-testid="default-agent" :aria-label="$t('aiAgents.defaultAgent')"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem :value="NONE">{{ $t('aiAgents.noDefault') }}</SelectItem>
                       <SelectItem v-for="a in enabledAgents" :key="a.id" :value="a.id">{{ a.name }}</SelectItem>
@@ -305,19 +305,19 @@ const issueLabel = (i: Issue) => `${i.account}: ${t('aiAgents.issues.' + i.probl
                 </div>
                 <div class="space-y-2">
                   <Label>{{ $t('aiAgents.monthlyLimit') }}</Label>
-                  <Input v-model.number="monthlyLimit" type="number" min="0" step="1000" data-testid="monthly-limit" />
+                  <Input v-model.number="monthlyLimit" type="number" min="0" step="1000" data-testid="monthly-limit" :aria-label="$t('aiAgents.monthlyLimit')" />
                   <p class="text-xs text-muted-foreground">{{ $t('aiAgents.monthlyLimitHelp') }}</p>
                 </div>
               </div>
               <div v-if="!(monthlyLimit > 0)" class="flex items-start gap-3 rounded-md border border-amber-500/40 p-3" data-testid="unlimited-ack-row">
-                <Switch :checked="unlimitedAck" data-testid="unlimited-ack" @update:checked="(v: boolean) => (unlimitedAck = v)" />
+                <Switch :checked="unlimitedAck" data-testid="unlimited-ack" :aria-label="$t('aiAgents.unlimitedAck')" @update:checked="(v: boolean) => (unlimitedAck = v)" />
                 <div class="space-y-1">
                   <Label>{{ $t('aiAgents.unlimitedAck') }}</Label>
                   <p class="text-xs text-muted-foreground">{{ $t('aiAgents.unlimitedAckHelp') }}</p>
                 </div>
               </div>
               <div class="flex items-start gap-3">
-                <Switch :checked="agentOnly" data-testid="agent-only" @update:checked="(v: boolean) => (agentOnly = v)" />
+                <Switch :checked="agentOnly" data-testid="agent-only" :aria-label="$t('aiAgents.agentOnly')" @update:checked="(v: boolean) => (agentOnly = v)" />
                 <div class="space-y-1">
                   <Label>{{ $t('aiAgents.agentOnly') }}</Label>
                   <p class="text-xs text-muted-foreground">{{ $t('aiAgents.agentOnlyHelp') }}</p>
@@ -353,7 +353,7 @@ const issueLabel = (i: Issue) => `${i.account}: ${t('aiAgents.issues.' + i.probl
                     </p>
                   </div>
                   <div class="flex items-center gap-2 shrink-0">
-                    <Switch :checked="agent.is_enabled" :data-testid="`toggle-${agent.id}`" @update:checked="toggleEnabled(agent)" />
+                    <Switch :checked="agent.is_enabled" :data-testid="`toggle-${agent.id}`" :aria-label="agent.name" @update:checked="toggleEnabled(agent)" />
                     <IconButton :icon="Pencil" :label="$t('aiAgents.edit')" class="h-8 w-8" @click="openEdit(agent)" />
                     <IconButton :icon="Trash2" :label="$t('aiAgents.delete')" class="h-8 w-8 text-destructive" @click="askDelete(agent)" />
                   </div>
@@ -391,7 +391,7 @@ const issueLabel = (i: Issue) => `${i.account}: ${t('aiAgents.issues.' + i.probl
         </div>
         <div class="space-y-2">
           <Label>{{ $t('aiAgents.waitSeconds') }}</Label>
-          <Input v-model.number="form.wait_seconds" type="number" min="0" max="60" step="1" data-testid="field-wait-seconds" />
+          <Input v-model.number="form.wait_seconds" type="number" min="0" max="60" step="1" data-testid="field-wait-seconds" :aria-label="$t('aiAgents.waitSeconds')" />
           <p class="text-xs text-muted-foreground">{{ $t('aiAgents.waitSecondsHelp') }}</p>
         </div>
         <div class="space-y-2">
@@ -454,7 +454,7 @@ const issueLabel = (i: Issue) => `${i.account}: ${t('aiAgents.issues.' + i.probl
           <p v-if="!form.whatsapp_accounts.length" class="text-xs text-amber-500" data-testid="no-accounts-warning">{{ $t('aiAgents.noAccountsWarning') }}</p>
         </div>
         <div class="flex items-center gap-2">
-          <Switch :checked="form.is_enabled" data-testid="field-enabled" @update:checked="(v: boolean) => (form.is_enabled = v)" />
+          <Switch :checked="form.is_enabled" data-testid="field-enabled" :aria-label="$t('aiAgents.enabled')" @update:checked="(v: boolean) => (form.is_enabled = v)" />
           <Label>{{ $t('aiAgents.enabled') }}</Label>
         </div>
       </div>
