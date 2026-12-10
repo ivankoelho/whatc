@@ -115,6 +115,30 @@ func TestEnsureCRMPipelines_BackfillsExistingDataAndIsIdempotent(t *testing.T) {
 	assert.Equal(t, "Abrir orçamento", *e.ToStageName)
 }
 
+// A soft-deleted organization gets no pipeline unless it has opportunities: those still need a
+// stage_id, so the backfill never leaves one behind.
+func TestEnsureCRMPipelines_SkipsDeletedOrgsWithoutOpportunities(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	cleanAll(t, db)
+	gone := testutil.CreateTestOrganization(t, db)
+	goneWithDeals := testutil.CreateTestOrganization(t, db)
+	crmOpp(t, db, goneWithDeals.ID, models.SalesOpportunityStagePotencial, models.SalesOpportunityStatusAberta)
+	asPreRelease(t, db, gone.ID, goneWithDeals.ID)
+	require.NoError(t, db.Delete(&models.Organization{}, "id IN ?", []uuid.UUID{gone.ID, goneWithDeals.ID}).Error)
+
+	require.NoError(t, database.EnsureCRMPipelines(db))
+
+	var n int64
+	db.Model(&models.CRMPipeline{}).Where("organization_id = ?", gone.ID).Count(&n)
+	assert.Zero(t, n, "deleted org without opportunities gets no pipeline")
+	assert.Empty(t, crmStages(t, db, gone.ID))
+	db.Model(&models.CRMPipeline{}).Where("organization_id = ?", goneWithDeals.ID).Count(&n)
+	assert.EqualValues(t, 1, n, "deleted org with opportunities still gets its pipeline")
+	var missing int64
+	db.Model(&models.SalesOpportunity{}).Where("organization_id = ? AND stage_id IS NULL", goneWithDeals.ID).Count(&missing)
+	assert.Zero(t, missing)
+}
+
 // After the release, the handlers still write only the enum: the trigger keeps stage_id and the
 // event snapshot in step, and a renamed stage never rewrites an event already recorded.
 func TestCRMStageTriggers_FollowTheLegacyEnum(t *testing.T) {

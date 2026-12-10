@@ -132,7 +132,8 @@ func contactByPhone(db *gorm.DB, orgID uuid.UUID, phone string) (*models.Contact
 // Merges behaviors from both handler and worker implementations:
 //   - Normalizes phone (strips leading "+")
 //   - Tries both normalized and +prefix forms
-//   - Updates profile name if changed
+//   - Fills the profile name only when the contact has none (a name already
+//     there may have been edited by an agent and must not be overwritten)
 //   - Handles race conditions on create by re-fetching
 //   - Restores soft-deleted contacts if found
 //
@@ -149,8 +150,10 @@ func GetOrCreateContact(db *gorm.DB, orgID uuid.UUID, phoneNumber, profileName s
 			db.Unscoped().Model(contact).Update("deleted_at", nil)
 			contact.DeletedAt.Valid = false
 		}
-		// Update profile name if changed
-		if profileName != "" && contact.ProfileName != profileName {
+		// Fill the name only when empty: profile_name is also the name agents
+		// edit, so overwriting it with the WhatsApp profile name on every
+		// inbound message (or campaign send) reverted their edits.
+		if profileName != "" && contact.ProfileName == "" {
 			db.Model(contact).Update("profile_name", profileName)
 		}
 		return contact, false, nil

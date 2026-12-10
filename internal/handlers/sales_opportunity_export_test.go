@@ -15,3 +15,10 @@ func (a *App) CreateOrRetriggerSalesOpportunityForTest(contact *models.Contact, 
 	opp, _, err := a.createOrRetriggerSalesOpportunity(contact, sourceTransferID, models.SalesOpportunityEventSourceSystem, "", nil, nil, nil)
 	return opp, err
 }
+
+// SetOpportunitySuffixForTest swaps the random 4-digit draw; call the returned func to restore it.
+func (a *App) SetOpportunitySuffixForTest(fn func() int) (restore func()) {
+	old := opportunitySuffix
+	opportunitySuffix = fn
+	return func() { opportunitySuffix = old }
+}

@@ -147,7 +147,11 @@ func TestFindContactUnscoped_MatchesAcrossFormatting(t *testing.T) {
 	assert.Equal(t, existing.ID, got.ID)
 }
 
-func TestGetOrCreateContact_UpdatesProfileName(t *testing.T) {
+// A name already on the contact (typed by an agent, imported, or captured from
+// an earlier message) is the one the team curates. An inbound message carrying
+// the WhatsApp profile name must not overwrite it — that was the "my edit
+// reverts to the WhatsApp name" bug.
+func TestGetOrCreateContact_KeepsEditedName(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	uid := uuid.New().String()[:8]
 	org := models.Organization{BaseModel: models.BaseModel{ID: uuid.New()}, Name: "test-" + uid, Slug: "test-" + uid}
@@ -157,13 +161,41 @@ func TestGetOrCreateContact_UpdatesProfileName(t *testing.T) {
 		BaseModel:      models.BaseModel{ID: uuid.New()},
 		OrganizationID: org.ID,
 		PhoneNumber:    "1234567890",
-		ProfileName:    "Old Name",
+		ProfileName:    "WhatsApp Name",
+	}
+	require.NoError(t, db.Create(&existing).Error)
+	// Agent edits the name.
+	require.NoError(t, db.Model(&existing).Update("profile_name", "Edited Name").Error)
+
+	// A message arrives with the WhatsApp profile name.
+	contact, isNew, err := GetOrCreateContact(db, org.ID, "1234567890", "WhatsApp Name")
+	require.NoError(t, err)
+	assert.False(t, isNew)
+	assert.Equal(t, "Edited Name", contact.ProfileName)
+
+	var reloaded models.Contact
+	require.NoError(t, db.First(&reloaded, contact.ID).Error)
+	assert.Equal(t, "Edited Name", reloaded.ProfileName)
+}
+
+// A contact with no name yet (created by an agent with only a phone, or by a
+// call) still picks up the WhatsApp profile name from the first message.
+func TestGetOrCreateContact_FillsEmptyName(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	uid := uuid.New().String()[:8]
+	org := models.Organization{BaseModel: models.BaseModel{ID: uuid.New()}, Name: "test-" + uid, Slug: "test-" + uid}
+	require.NoError(t, db.Create(&org).Error)
+
+	existing := models.Contact{
+		BaseModel:      models.BaseModel{ID: uuid.New()},
+		OrganizationID: org.ID,
+		PhoneNumber:    "1234567890",
 	}
 	require.NoError(t, db.Create(&existing).Error)
 
-	contact, isNew, err := GetOrCreateContact(db, org.ID, "1234567890", "New Name")
+	contact, _, err := GetOrCreateContact(db, org.ID, "1234567890", "New Name")
 	require.NoError(t, err)
-	assert.False(t, isNew)
+	assert.Equal(t, "New Name", contact.ProfileName)
 
 	var reloaded models.Contact
 	require.NoError(t, db.First(&reloaded, contact.ID).Error)
