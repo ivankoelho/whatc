@@ -109,6 +109,7 @@ const hasValue = computed(() => props.opportunity.estimated_value != null && pro
         @mousedown.stop
       ><MessageCircle class="h-3.5 w-3.5" aria-hidden="true" /></RouterLink>
     </div>
+    <p data-testid="sales-opportunity-number" class="mt-0.5 pl-9 font-mono text-[11px] leading-none text-muted-foreground">{{ opportunity.opportunity_number }}</p>
 
     <!-- What they said: labels line up in one column, values in the next -->
     <dl v-if="facts.length" data-testid="sales-opportunity-summary" class="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 pl-9 text-xs leading-snug">

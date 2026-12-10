@@ -1,74 +1,71 @@
 package handlers_test
 
 import (
+	"regexp"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/test/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+// OPP-AAAAMMDD-NNNN: the date, then 4 random digits (not a daily sequence, so
+// two deals from different days never both read "...-0001").
 func TestSalesOpportunityProtocol_Format(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	day := time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC)
 
-	require.NoError(t, app.DB.Create(&models.SalesOpportunityCounter{
-		OrganizationID: org.ID, Day: "20260917", LastSeq: 122,
+	got, err := app.NextOpportunityNumberForTest(org.ID, day)
+	require.NoError(t, err)
+	assert.Regexp(t, regexp.MustCompile(`^OPP-20260917-\d{4}$`), got)
+}
+
+// A drawn suffix already used by the org that day is drawn again.
+func TestSalesOpportunityProtocol_RedrawsATakenNumber(t *testing.T) {
+	app := newTestApp(t)
+	org := testutil.CreateTestOrganization(t, app.DB)
+	contact := testutil.CreateTestContact(t, app.DB, org.ID)
+	day := time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC)
+
+	require.NoError(t, app.DB.Create(&models.SalesOpportunity{
+		BaseModel:         models.BaseModel{ID: uuid.New()},
+		OrganizationID:    org.ID, ContactID: contact.ID, OpportunityNumber: "OPP-20260917-1234",
+		Stage:             models.SalesOpportunityStagePotencial, Status: models.SalesOpportunityStatusConvertida,
+		StageChangedAt:    time.Now(),
 	}).Error)
+
+	draws := []int{1234, 42}
+	restore := app.SetOpportunitySuffixForTest(func() int { d := draws[0]; draws = draws[1:]; return d })
+	defer restore()
 
 	got, err := app.NextOpportunityNumberForTest(org.ID, day)
 	require.NoError(t, err)
-	assert.Equal(t, "OPP-20260917-000123", got)
+	assert.Equal(t, "OPP-20260917-0042", got)
 }
 
-func TestSalesOpportunityProtocol_ResetsOnNewDay(t *testing.T) {
-	app := newTestApp(t)
-	org := testutil.CreateTestOrganization(t, app.DB)
-
-	require.NoError(t, app.DB.Create(&models.SalesOpportunityCounter{
-		OrganizationID: org.ID, Day: "20260916", LastSeq: 457,
-	}).Error)
-
-	got, err := app.NextOpportunityNumberForTest(org.ID, time.Date(2026, 9, 17, 0, 0, 0, 0, time.UTC))
-	require.NoError(t, err)
-	assert.Equal(t, "OPP-20260917-000001", got)
-}
-
-func TestSalesOpportunityProtocol_TwoOrgsCanShareTheSameNumberSameDay(t *testing.T) {
-	app := newTestApp(t)
-	orgA := testutil.CreateTestOrganization(t, app.DB)
-	orgB := testutil.CreateTestOrganization(t, app.DB)
-	day := time.Date(2026, 9, 17, 0, 0, 0, 0, time.UTC)
-
-	gotA, err := app.NextOpportunityNumberForTest(orgA.ID, day)
-	require.NoError(t, err)
-	gotB, err := app.NextOpportunityNumberForTest(orgB.ID, day)
-	require.NoError(t, err)
-	assert.Equal(t, gotA, gotB)
-	assert.Equal(t, "OPP-20260917-000001", gotA)
-}
-
-// GATE. Same reasoning as TestOccurrenceProtocol_UniqueUnderConcurrency — a
-// COUNT(*)+1 implementation passes a serial test and collides under load.
+// GATE: concurrent creations in one org and day never share a number.
 func TestSalesOpportunityProtocol_UniqueUnderConcurrency(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
-	day := time.Date(2026, 9, 17, 0, 0, 0, 0, time.UTC)
 
 	const n = 30
+	contacts := make([]*models.Contact, n)
+	for i := range contacts {
+		contacts[i] = testutil.CreateTestContact(t, app.DB, org.ID)
+	}
 	var wg sync.WaitGroup
-	numbers := make([]string, n)
+	opps := make([]*models.SalesOpportunity, n)
 	errs := make([]error, n)
-
 	for i := 0; i < n; i++ {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			numbers[idx], errs[idx] = app.NextOpportunityNumberForTest(org.ID, day)
+			opps[idx], errs[idx] = app.CreateOrRetriggerSalesOpportunityForTest(contacts[idx], nil)
 		}(i)
 	}
 	wg.Wait()
@@ -76,7 +73,7 @@ func TestSalesOpportunityProtocol_UniqueUnderConcurrency(t *testing.T) {
 	seen := map[string]bool{}
 	for i, err := range errs {
 		require.NoError(t, err, "chamada %d falhou", i)
-		assert.False(t, seen[numbers[i]], "número duplicado: %s", numbers[i])
-		seen[numbers[i]] = true
+		assert.False(t, seen[opps[i].OpportunityNumber], "número duplicado: %s", opps[i].OpportunityNumber)
+		seen[opps[i].OpportunityNumber] = true
 	}
 }
