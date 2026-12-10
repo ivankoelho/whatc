@@ -202,7 +202,7 @@ defineExpose({ refresh: load })
         {{ $t('crmDeals.selectAll') }}
       </label>
       <div v-else />
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-3 max-md:w-full max-md:flex-wrap">
         <Button v-if="isSuperAdmin && selectedIds.size > 0" variant="destructive" size="sm" data-testid="bulk-delete" @click="bulkOpen = true">
           <Trash2 class="mr-2 h-4 w-4" aria-hidden="true" />
           {{ $t('crmDeals.deleteSelected', { count: selectedIds.size }) }}
@@ -212,7 +212,7 @@ defineExpose({ refresh: load })
           {{ exporting ? $t('crmDeals.exporting') : $t('crmDeals.exportPdf') }}
         </Button>
         <Select v-model="listFilter">
-          <SelectTrigger class="h-9 w-52 text-[13px]" :aria-label="$t('crmDeals.listFilterLabel')">
+          <SelectTrigger class="h-9 w-52 text-[13px] max-md:w-auto max-md:min-w-0 max-md:flex-1" :aria-label="$t('crmDeals.listFilterLabel')">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

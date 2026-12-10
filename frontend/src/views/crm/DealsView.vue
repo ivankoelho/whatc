@@ -158,10 +158,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 min-w-0 flex-col bg-[#0a0a0b] light:bg-gray-50">
-    <PageHeader :title="$t('crmDeals.title')" :description="$t('sales.scope_' + scopeInfo.scope)" :icon="SquareKanban" icon-gradient="bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/20">
+  <div class="flex h-full min-h-0 min-w-0 flex-col bg-[#0a0a0b] light:bg-gray-50" :class="view === 'list' && 'max-md:overflow-y-auto'">
+    <PageHeader :title="$t('crmDeals.title')" :description="$t('sales.scope_' + scopeInfo.scope)" :icon="SquareKanban" icon-gradient="bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/20" class="shrink-0 max-md:[&_p]:hidden">
       <template #actions>
-        <div class="flex flex-wrap items-center justify-end gap-1.5" role="group" :aria-label="$t('sales.filtersLabel')">
+        <div class="flex flex-wrap items-center justify-end gap-1.5 no-scrollbar max-md:w-full max-md:flex-nowrap max-md:justify-start max-md:overflow-x-auto max-md:[&>*]:shrink-0" role="group" :aria-label="$t('sales.filtersLabel')">
           <Select v-if="pipelines.length" :model-value="pipeline?.id" @update:model-value="choosePipeline">
             <SelectTrigger class="h-8 w-auto max-w-48 gap-1 px-2.5 text-xs" :aria-label="$t('crmDeals.pipeline')" data-testid="pipeline-select">
               <GitBranch class="mr-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -213,7 +213,7 @@ onMounted(async () => {
     </PageHeader>
 
     <!-- Quadro/Lista, the Filtros menu (quick filters) and the pipeline indicators -->
-    <div class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-3">
+    <div class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-3 max-md:gap-x-2 max-md:pt-2">
       <div class="inline-flex rounded-md border border-border bg-card p-0.5" role="group" :aria-label="$t('crmDeals.viewLabel')">
         <button
           v-for="v in (['board', 'list'] as const)"
@@ -279,7 +279,7 @@ onMounted(async () => {
         :label="$t('crmDeals.searchLabel')"
         :clear-label="$t('crmDeals.searchClear')"
       />
-      <dl class="flex flex-wrap items-baseline gap-x-6 gap-y-1" data-testid="deal-indicators">
+      <dl class="flex flex-wrap items-baseline gap-x-6 gap-y-1 no-scrollbar max-md:w-full max-md:flex-nowrap max-md:overflow-x-auto max-md:whitespace-nowrap max-md:gap-x-4" data-testid="deal-indicators">
         <div v-for="k in indicators" :key="k.key" class="flex items-baseline gap-2">
           <dt class="text-xs text-muted-foreground">{{ k.label }}</dt>
           <dd class="text-base font-semibold tabular-nums text-foreground">
@@ -297,7 +297,7 @@ onMounted(async () => {
       class="shrink-0 px-4 pt-3 text-sm text-muted-foreground"
       role="status"
     >{{ $t('crmDeals.searchEmpty', { term: filterParams.q }) }}</p>
-    <div class="min-h-0 flex-1">
+    <div class="min-h-0 flex-1" :class="view === 'list' && 'max-md:flex-none'">
       <div v-if="pipelinesFailed" class="p-6 text-center">
         <p class="text-sm text-muted-foreground">{{ $t('crmDeals.loadFailed') }}</p>
         <Button variant="outline" size="sm" class="mt-2" @click="fetchPipelines">{{ $t('common.retryLoad') }}</Button>
