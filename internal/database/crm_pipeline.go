@@ -105,8 +105,8 @@ func SeedCRMPipelineForOrg(db *gorm.DB, orgID uuid.UUID) error {
 	return db.Exec(fmt.Sprintf(seedCRMPipelineSQL, "o.id = ?"), orgID).Error
 }
 
-// EnsureCRMPipelines seeds the default pipeline for every organization (soft-deleted ones too,
-// so none of their opportunities is left without a stage) and backfills stage_id and the
+// EnsureCRMPipelines seeds the default pipeline for every live organization, and for a soft-deleted
+// one only if it has opportunities (so none is left without a stage), and backfills stage_id and the
 // events' stage ids/names from the legacy enum. Idempotent: it only fills what is NULL.
 // Fails, rolling everything back, if any opportunity is still without stage_id afterwards.
 func EnsureCRMPipelines(db *gorm.DB) error {
@@ -115,7 +115,8 @@ func EnsureCRMPipelines(db *gorm.DB) error {
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext('crm_pipelines_backfill'))`).Error; err != nil {
 			return err
 		}
-		if err := tx.Exec(fmt.Sprintf(seedCRMPipelineSQL, "true")).Error; err != nil {
+		if err := tx.Exec(fmt.Sprintf(seedCRMPipelineSQL,
+			"o.deleted_at IS NULL OR EXISTS (SELECT 1 FROM sales_opportunities s WHERE s.organization_id = o.id)")).Error; err != nil {
 			return fmt.Errorf("seed crm pipelines: %w", err)
 		}
 		if err := tx.Exec(`UPDATE sales_opportunities SET stage_id = crm_legacy_stage_id(organization_id, stage)
