@@ -248,10 +248,10 @@ type SalesOpportunityEvent struct {
 
 func (SalesOpportunityEvent) TableName() string { return "sales_opportunity_events" }
 
-// SalesOpportunityCounter holds the per-org, per-day opportunity_number
-// sequence. Daily reset, unlike OccurrenceCounter's yearly one — sales
-// volume outpaces occurrence volume (spec §3). Day is stored as "YYYYMMDD"
-// so it doubles as the string embedded in opportunity_number.
+// SalesOpportunityCounter counts the opportunities numbered per org and day.
+// The number's suffix is random (OPP-YYYYMMDD-NNNN), so this row no longer
+// supplies it: bumping it locks the org's day while a free suffix is drawn,
+// and LastSeq caps how many of the 10,000 suffixes a day may use.
 type SalesOpportunityCounter struct {
 	OrganizationID uuid.UUID `gorm:"type:uuid;primaryKey" json:"organization_id"`
 	Day            string    `gorm:"size:8;primaryKey" json:"day"`

@@ -25,8 +25,8 @@ async function execSQL(sql: string): Promise<Record<string, unknown>[]> {
   }
 }
 
-// Format per internal/models/sales_opportunity.go: OPP-YYYYMMDD-NNNNNN
-// (size:20). Doesn't need to go through the real per-org daily counter —
+// Older shape OPP-YYYYMMDD-NNNNNN (new ones end in 4 random digits); still a
+// valid stored number (size:20). Doesn't need to go through the real generator —
 // any unique string in that shape is fine for a test fixture.
 function randomOpportunityNumber(): string {
   const now = new Date()
