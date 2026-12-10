@@ -21,7 +21,7 @@ function clear() {
 </script>
 
 <template>
-  <div class="relative" :class="$props.class">
+  <div data-search-input class="relative" :class="$props.class">
     <Search aria-hidden="true" class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
     <Input
       v-model="model"
