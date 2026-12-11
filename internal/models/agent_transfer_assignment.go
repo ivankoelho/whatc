@@ -24,7 +24,7 @@ type AgentTransferAssignment struct {
 	FromAgentID    *uuid.UUID `gorm:"type:uuid" json:"from_agent_id,omitempty"`
 	ToAgentID      *uuid.UUID `gorm:"type:uuid" json:"to_agent_id,omitempty"`
 	// Reason is the distribution event that caused it (claimed, assigned, released,
-	// returned_away, returned_offline, returned_away_timeout, reassigned_away_timeout,
+	// returned_away, returned_offline, reassigned_offline, returned_away_timeout, reassigned_away_timeout,
 	// reassigned_customer_waiting, auto_assigned, queued) or "closed".
 	Reason string `gorm:"size:40;not null" json:"reason"`
 	// ActorUserID is who did it; nil is the system (strategy, reaper, sweep).

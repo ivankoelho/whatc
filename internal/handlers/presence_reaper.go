@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/businesshours"
 	"github.com/shridarpatil/whatomate/internal/models"
 )
 
@@ -16,19 +17,43 @@ import (
 const DefaultPresenceGrace = 60 * time.Second
 
 // OfflineReleasePolicy decides when an agent who stays disconnected loses the
-// attendances assigned to them. It is deliberately separate from how away is
-// handled (the manual toggle, with its own tolerance): the 60 s grace here is the
-// technical window that survives a page refresh or a network blip, not a business
-// rule about abandoned conversations. Today it is fixed at DefaultPresenceGrace;
-// keeping it a value of its own is what lets it become configurable later.
+// attendances in which the customer is waiting for them. It is deliberately
+// separate from how away is handled (the manual toggle, with its own tolerance).
+//
+// What it releases is decided elsewhere (Sweep): never the attendances in which the
+// agent is the one waiting for the customer, and never the contact's carteira. This
+// type only answers "has this agent been gone long enough".
 type OfflineReleasePolicy struct {
 	Grace time.Duration
+	// Disabled is the organization's "never release on disconnection" (offline_release_enabled off).
+	Disabled bool
+	// HoursEnabled and Hours are the organization's business hours. When enabled, only the
+	// disconnected time that falls inside them counts towards the grace, and nothing is
+	// released while closed: an agent who leaves at the end of the day keeps their
+	// conversations overnight and has the whole grace again once the store opens.
+	HoursEnabled bool
+	Hours        models.JSONBArray
 }
 
-// ShouldRelease reports whether an agent disconnected for this long loses their
-// attendances.
+// ShouldRelease reports whether an agent disconnected for this long, counted in wall
+// time, loses their waiting attendances.
 func (p OfflineReleasePolicy) ShouldRelease(disconnectedFor time.Duration) bool {
-	return disconnectedFor >= p.Grace
+	return !p.Disabled && disconnectedFor >= p.Grace
+}
+
+// ShouldReleaseSince is ShouldRelease for an agent disconnected since the given instant,
+// counting only business hours when the organization uses them.
+func (p OfflineReleasePolicy) ShouldReleaseSince(since, now time.Time) bool {
+	if p.Disabled {
+		return false
+	}
+	if !p.HoursEnabled {
+		return p.ShouldRelease(now.Sub(since))
+	}
+	if !businesshours.Within(p.Hours, now) {
+		return false
+	}
+	return businesshours.OpenDuration(p.Hours, since, now) >= p.Grace
 }
 
 // Bounds of the organization's offline grace, in minutes (Settings > Chatbot > Agents).
@@ -37,28 +62,43 @@ const (
 	maxOfflineReleaseMins = 1440
 )
 
-// policyFor is the release policy of one organization: its configured grace, or the reaper's
-// default when it has no settings row yet.
+// policyFor is the release policy of one organization: its configured switch, grace and
+// business hours, or the reaper's default when it has no settings row yet.
 func (r *PresenceReaper) policyFor(orgID uuid.UUID) OfflineReleasePolicy {
 	s, err := r.app.getChatbotSettingsCached(orgID, "")
-	if err != nil || s == nil || s.AgentAssignment.OfflineReleaseAfterMins < minOfflineReleaseMins {
+	if err != nil || s == nil {
 		return r.policy
 	}
-	return OfflineReleasePolicy{Grace: time.Duration(s.AgentAssignment.OfflineReleaseAfterMins) * time.Minute}
+	p := r.policy
+	if s.AgentAssignment.OfflineReleaseAfterMins >= minOfflineReleaseMins {
+		p.Grace = time.Duration(s.AgentAssignment.OfflineReleaseAfterMins) * time.Minute
+	}
+	p.Disabled = !s.AgentAssignment.OfflineReleaseEnabled
+	p.HoursEnabled = s.BusinessHours.Enabled
+	p.Hours = s.BusinessHours.Hours
+	return p
 }
 
 type agentKey struct{ org, user uuid.UUID }
 
-// PresenceReaper returns an agent's attendances to the queue once they have
-// been disconnected for longer than the grace period.
+// PresenceReaper hands over, once an agent has been disconnected for longer than
+// the organization's grace, the attendances in which a customer is waiting for
+// them.
 //
 // Disconnected agents stop being eligible for NEW distribution immediately
-// (see assignment.IsAgentEligible); the reaper only decides when ATTENDANCES
-// ALREADY ASSIGNED to them are released. Reconnecting inside the window keeps
-// everything. It works by periodic sweep rather than per-event timers so it
-// also covers a server restart: after a restart nobody is connected yet, so
-// the first sweep starts the clock for every assigned agent and anyone who
-// reconnects within the grace keeps their attendances.
+// (see assignment.IsAgentEligible); the reaper only decides what happens to
+// ATTENDANCES ALREADY ASSIGNED to them. Reconnecting keeps everything. Past the
+// grace, only the attendances in which the customer is waiting are handed to the
+// team's distribution (or its queue); the ones in which the agent is waiting for
+// the customer stay with the agent, and the contact's carteira is never cleared,
+// so a seller who closes the laptop does not come back to an empty list. If one
+// of those customers writes later, the next sweep finds them waiting and hands
+// that attendance over then.
+//
+// It works by periodic sweep rather than per-event timers so it also covers a
+// server restart. The disconnect clock is seeded from the persisted presence log
+// (offlineSince), so a restart neither resets it nor makes everybody look
+// disconnected since the same instant.
 type PresenceReaper struct {
 	app    *App
 	policy OfflineReleasePolicy
@@ -132,9 +172,9 @@ func (r *PresenceReaper) Stop() {
 	}
 }
 
-// Sweep releases attendances of agents disconnected for at least the grace
-// period and returns how many transfers it released. Safe to call repeatedly:
-// release is idempotent (see ReturnAgentTransfersToQueue).
+// Sweep hands over the waiting attendances of agents disconnected for at least
+// the grace period and returns how many it moved. Safe to call repeatedly: every
+// move is a compare-and-set on the agent (see reassignAwayTransfer).
 func (r *PresenceReaper) Sweep(now time.Time) int {
 	var assigned []struct {
 		OrganizationID uuid.UUID
@@ -163,23 +203,28 @@ func (r *PresenceReaper) Sweep(now time.Time) int {
 
 		r.mu.Lock()
 		since, seen := r.disconnected[k]
-		if !seen {
-			r.disconnected[k] = now
-			since = now
-		}
 		r.mu.Unlock()
+		if !seen {
+			since = r.app.offlineSince(k.org, k.user, now)
+			r.mu.Lock()
+			if prev, ok := r.disconnected[k]; ok {
+				since = prev // OnPresenceChange got there first
+			} else {
+				r.disconnected[k] = since
+			}
+			r.mu.Unlock()
+		}
 
-		if !r.policyFor(k.org).ShouldRelease(now.Sub(since)) {
+		if !r.policyFor(k.org).ShouldReleaseSince(since, now) {
 			continue
 		}
 		// Re-check right before acting: the agent may have just reconnected.
 		if r.isConnected(k.org, k.user) {
 			continue
 		}
-		released += r.app.returnAgentTransfers(k.user, k.org, distEventReturnedOffline)
-		r.mu.Lock()
-		delete(r.disconnected, k)
-		r.mu.Unlock()
+		// The clock is kept: the attendances in which the agent waits for the customer
+		// stay with them, and if one of those customers writes, the next sweep moves it.
+		released += r.app.handOverWaitingAttendances(k.org, k.user, distEventReassignedOffline, distEventReturnedOffline)
 	}
 
 	// Forget agents with nothing assigned: nothing left to release.

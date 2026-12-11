@@ -200,7 +200,7 @@ func (a *App) CanDeleteChatMessageForTest(userID, orgID uuid.UUID, msg *models.C
 
 // ReassignAwayTransferForTest exposes reassignAwayTransfer.
 func (a *App) ReassignAwayTransferForTest(t *models.AgentTransfer, awayAgent uuid.UUID, event string) bool {
-	return a.reassignAwayTransfer(t, awayAgent, event)
+	return a.reassignAwayTransfer(t, awayAgent, event, distEventReturnedAwayTimeout)
 }
 
 // SetChatAuditWriterForTest swaps the function that writes the audit entry of a chat

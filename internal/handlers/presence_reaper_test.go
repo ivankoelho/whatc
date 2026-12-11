@@ -41,12 +41,33 @@ func assignedTo(t *testing.T, app *handlers.App, id uuid.UUID) *uuid.UUID {
 	return tr.AgentID
 }
 
+// waitingTransfer is an active attendance of the agent in which the customer is
+// waiting for a reply (their message is the last one): the only kind the offline
+// release moves.
+func waitingTransfer(t *testing.T, app *handlers.App, orgID uuid.UUID, accountName string, agentID uuid.UUID) *models.AgentTransfer {
+	t.Helper()
+	contact := testutil.CreateTestContact(t, app.DB, orgID)
+	createTestMessage(t, app, orgID, contact.ID, models.DirectionIncoming, time.Now().Add(-time.Minute))
+	return createTestTransfer(t, app, orgID, contact.ID, accountName, models.TransferStatusActive, &agentID)
+}
+
+// quietTransfer is an active attendance in which the agent replied last: the
+// agent is the one waiting for the customer.
+func quietTransfer(t *testing.T, app *handlers.App, orgID uuid.UUID, accountName string, agentID uuid.UUID) *models.AgentTransfer {
+	t.Helper()
+	contact := testutil.CreateTestContact(t, app.DB, orgID)
+	createTestMessage(t, app, orgID, contact.ID, models.DirectionIncoming, time.Now().Add(-10*time.Minute))
+	reply := createTestMessage(t, app, orgID, contact.ID, models.DirectionOutgoing, time.Now().Add(-5*time.Minute))
+	require.NoError(t, app.DB.Model(&models.Message{}).Where("id = ?", reply.ID).Update("sent_by_user_id", agentID).Error)
+	return createTestTransfer(t, app, orgID, contact.ID, accountName, models.TransferStatusActive, &agentID)
+}
+
 func TestPresenceReaper_ReleasesOnlyAfterGracePeriod(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
-	tr := createTestTransfer(t, app, org.ID, testutil.CreateTestContact(t, app.DB, org.ID).ID, account.Name, models.TransferStatusActive, &agent.ID)
+	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 
 	presence := newFakePresence()
 	presence.set(agent.ID, false) // not connected
@@ -69,7 +90,7 @@ func TestPresenceReaper_ReconnectWithinGraceKeepsAssignmentsAndRestartsClock(t *
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
-	tr := createTestTransfer(t, app, org.ID, testutil.CreateTestContact(t, app.DB, org.ID).ID, account.Name, models.TransferStatusActive, &agent.ID)
+	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 
 	presence := newFakePresence()
 	presence.set(agent.ID, false)
@@ -97,8 +118,8 @@ func TestPresenceReaper_NeverTouchesConnectedAgentsOrOtherAgentsTransfers(t *tes
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	gone, here := createTestAgent(t, app, org.ID), createTestAgent(t, app, org.ID)
-	goneTr := createTestTransfer(t, app, org.ID, testutil.CreateTestContact(t, app.DB, org.ID).ID, account.Name, models.TransferStatusActive, &gone.ID)
-	hereTr := createTestTransfer(t, app, org.ID, testutil.CreateTestContact(t, app.DB, org.ID).ID, account.Name, models.TransferStatusActive, &here.ID)
+	goneTr := waitingTransfer(t, app, org.ID, account.Name, gone.ID)
+	hereTr := waitingTransfer(t, app, org.ID, account.Name, here.ID)
 
 	presence := newFakePresence()
 	presence.set(gone.ID, false)
@@ -120,7 +141,7 @@ func TestPresenceReaper_SecondSweepDoesNotReturnTheSameTransferAgain(t *testing.
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
-	createTestTransfer(t, app, org.ID, testutil.CreateTestContact(t, app.DB, org.ID).ID, account.Name, models.TransferStatusActive, &agent.ID)
+	waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 
 	presence := newFakePresence()
 	presence.set(agent.ID, false)
@@ -140,7 +161,7 @@ func TestReturnAgentTransfersToQueue_IsIdempotentUnderConcurrency(t *testing.T) 
 	agent := createTestAgent(t, app, org.ID)
 	const transfers = 5
 	for range transfers {
-		createTestTransfer(t, app, org.ID, testutil.CreateTestContact(t, app.DB, org.ID).ID, account.Name, models.TransferStatusActive, &agent.ID)
+		waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 	}
 
 	var total atomic.Int32
@@ -168,7 +189,7 @@ func TestPresenceReaper_OnPresenceChangeTracksClock(t *testing.T) {
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
-	tr := createTestTransfer(t, app, org.ID, testutil.CreateTestContact(t, app.DB, org.ID).ID, account.Name, models.TransferStatusActive, &agent.ID)
+	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 
 	presence := newFakePresence()
 	presence.set(agent.ID, false)
@@ -181,7 +202,7 @@ func TestPresenceReaper_OnPresenceChangeTracksClock(t *testing.T) {
 	assert.Nil(t, assignedTo(t, app, tr.ID))
 
 	// Reconnect event clears the clock for the next assignment.
-	tr2 := createTestTransfer(t, app, org.ID, testutil.CreateTestContact(t, app.DB, org.ID).ID, account.Name, models.TransferStatusActive, &agent.ID)
+	tr2 := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 	presence.set(agent.ID, false)
 	reaper.OnPresenceChange(org.ID, agent.ID, false)
 	presence.set(agent.ID, true)
@@ -195,7 +216,7 @@ func TestPresenceReaper_GraceIsConfigurablePerOrganization(t *testing.T) {
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
-	tr := createTestTransfer(t, app, org.ID, testutil.CreateTestContact(t, app.DB, org.ID).ID, account.Name, models.TransferStatusActive, &agent.ID)
+	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 	require.NoError(t, app.DB.Create(&models.ChatbotSettings{
 		BaseModel:       models.BaseModel{ID: uuid.New()},
 		OrganizationID:  org.ID,
@@ -223,7 +244,7 @@ func TestPresenceReaper_TeamlessAttendanceStaysVisibleToTheAgentsTeam(t *testing
 	team := models.Team{BaseModel: models.BaseModel{ID: uuid.New()}, OrganizationID: org.ID, Name: "Suporte"}
 	require.NoError(t, app.DB.Create(&team).Error)
 	require.NoError(t, app.DB.Create(&models.TeamMember{BaseModel: models.BaseModel{ID: uuid.New()}, TeamID: team.ID, UserID: agent.ID}).Error)
-	tr := createTestTransfer(t, app, org.ID, testutil.CreateTestContact(t, app.DB, org.ID).ID, account.Name, models.TransferStatusActive, &agent.ID)
+	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 	require.Nil(t, tr.TeamID)
 
 	presence := newFakePresence()
@@ -239,4 +260,126 @@ func TestPresenceReaper_TeamlessAttendanceStaysVisibleToTheAgentsTeam(t *testing
 	assert.Nil(t, got.AgentID)
 	require.NotNil(t, got.TeamID, "a team-less queue entry would be invisible to everyone")
 	assert.Equal(t, team.ID, *got.TeamID)
+}
+
+// The heart of the redesign: a disconnected seller loses only the conversations in
+// which a customer is waiting; the ones where the seller waits for the customer stay,
+// and so does the carteira.
+func TestPresenceReaper_OnlyWaitingCustomersLeaveAndTheCarteiraStays(t *testing.T) {
+	app := newTestApp(t)
+	org := testutil.CreateTestOrganization(t, app.DB)
+	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
+	agent := createTestAgent(t, app, org.ID)
+	waiting := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
+	quiet := quietTransfer(t, app, org.ID, account.Name, agent.ID)
+	require.NoError(t, app.DB.Model(&models.Contact{}).Where("id = ?", waiting.ContactID).Update("assigned_user_id", agent.ID).Error)
+
+	presence := newFakePresence()
+	presence.set(agent.ID, false)
+	reaper := handlers.NewPresenceReaper(app, 60*time.Second, time.Second)
+	reaper.SetConnectedForTest(presence.is)
+
+	t0 := time.Now()
+	reaper.Sweep(t0)
+	assert.Equal(t, 1, reaper.Sweep(t0.Add(2*time.Minute)), "only the waiting customer moves")
+	assert.Nil(t, assignedTo(t, app, waiting.ID))
+	kept := assignedTo(t, app, quiet.ID)
+	require.NotNil(t, kept, "the seller is waiting for this customer: it stays with them")
+	assert.Equal(t, agent.ID, *kept)
+
+	var c models.Contact
+	require.NoError(t, app.DB.First(&c, "id = ?", waiting.ContactID).Error)
+	require.NotNil(t, c.AssignedUserID, "the carteira is never cleared by a disconnection")
+	assert.Equal(t, agent.ID, *c.AssignedUserID)
+
+	var audit models.AgentTransferAssignment
+	require.NoError(t, app.DB.Where("transfer_id = ?", waiting.ID).Order("occurred_at DESC").First(&audit).Error)
+	assert.Equal(t, "returned_offline", audit.Reason)
+
+	// The customer of the quiet conversation writes while the seller is still gone:
+	// the next sweep hands it over too, the clock was not reset.
+	createTestMessage(t, app, org.ID, quiet.ContactID, models.DirectionIncoming, time.Now())
+	assert.Equal(t, 1, reaper.Sweep(t0.Add(3*time.Minute)))
+	assert.Nil(t, assignedTo(t, app, quiet.ID))
+}
+
+func TestPresenceReaper_OrganizationCanTurnTheOfflineReleaseOff(t *testing.T) {
+	app := newTestApp(t)
+	org := testutil.CreateTestOrganization(t, app.DB)
+	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
+	agent := createTestAgent(t, app, org.ID)
+	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
+	s := models.ChatbotSettings{BaseModel: models.BaseModel{ID: uuid.New()}, OrganizationID: org.ID,
+		AgentAssignment: models.AgentAssignmentConfig{OfflineReleaseAfterMins: 1, OfflineReleaseEnabled: true}}
+	require.NoError(t, app.DB.Create(&s).Error)
+	require.NoError(t, app.DB.Model(&models.ChatbotSettings{}).Where("id = ?", s.ID).Update("offline_release_enabled", false).Error)
+
+	presence := newFakePresence()
+	presence.set(agent.ID, false)
+	reaper := handlers.NewPresenceReaper(app, 60*time.Second, time.Second)
+	reaper.SetConnectedForTest(presence.is)
+
+	t0 := time.Now()
+	reaper.Sweep(t0)
+	assert.Zero(t, reaper.Sweep(t0.Add(48*time.Hour)), "switched off: a disconnection never takes a conversation")
+	assert.NotNil(t, assignedTo(t, app, tr.ID))
+}
+
+// With business hours on, the night does not count: a seller who leaves at the end
+// of the day finds the conversations still theirs in the morning, and has the whole
+// grace after opening to log in.
+func TestPresenceReaper_OnlyBusinessHoursCount(t *testing.T) {
+	app := newTestApp(t)
+	org := testutil.CreateTestOrganization(t, app.DB)
+	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
+	agent := createTestAgent(t, app, org.ID)
+	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
+
+	hours := models.JSONBArray{}
+	for d := 0; d < 7; d++ {
+		hours = append(hours, map[string]any{"day": float64(d), "enabled": true, "start_time": "08:00", "end_time": "18:00"})
+	}
+	require.NoError(t, app.DB.Create(&models.ChatbotSettings{
+		BaseModel:       models.BaseModel{ID: uuid.New()},
+		OrganizationID:  org.ID,
+		BusinessHours:   models.BusinessHoursConfig{Enabled: true, Hours: hours},
+		AgentAssignment: models.AgentAssignmentConfig{OfflineReleaseAfterMins: 60, OfflineReleaseEnabled: true},
+	}).Error)
+
+	presence := newFakePresence()
+	presence.set(agent.ID, false)
+	reaper := handlers.NewPresenceReaper(app, 60*time.Second, time.Second)
+	reaper.SetConnectedForTest(presence.is)
+
+	now := time.Now()
+	evening := time.Date(now.Year(), now.Month(), now.Day(), 17, 50, 0, 0, now.Location())
+	reaper.Sweep(evening) // left 10 minutes before closing
+	assert.Zero(t, reaper.Sweep(evening.Add(4*time.Hour)), "closed: nothing is released at night")
+	morning := evening.Add(14*time.Hour + 10*time.Minute) // next day 08:00
+	assert.Zero(t, reaper.Sweep(morning.Add(30*time.Minute)), "10 min yesterday + 30 min today: inside the grace")
+	assert.NotNil(t, assignedTo(t, app, tr.ID))
+	assert.Equal(t, 1, reaper.Sweep(morning.Add(51*time.Minute)), "10 + 51 open minutes: past the hour")
+	assert.Nil(t, assignedTo(t, app, tr.ID))
+}
+
+// The disconnect clock comes from the persisted presence log, so a restart (a fresh
+// reaper with an empty memory) does not reset it.
+func TestPresenceReaper_ClockSurvivesARestart(t *testing.T) {
+	app := newTestApp(t)
+	org := testutil.CreateTestOrganization(t, app.DB)
+	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
+	agent := createTestAgent(t, app, org.ID)
+	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
+	require.NoError(t, app.DB.Create(&models.AgentPresenceLog{
+		OrganizationID: org.ID, UserID: agent.ID, State: models.AgentStateOffline,
+		StartedAt: time.Now().Add(-30 * time.Minute),
+	}).Error)
+
+	presence := newFakePresence()
+	presence.set(agent.ID, false)
+	reaper := handlers.NewPresenceReaper(app, 10*time.Minute, time.Second)
+	reaper.SetConnectedForTest(presence.is)
+
+	assert.Equal(t, 1, reaper.Sweep(time.Now()), "offline for 30 min per the log: past a 10 min grace on the first sweep")
+	assert.Nil(t, assignedTo(t, app, tr.ID))
 }

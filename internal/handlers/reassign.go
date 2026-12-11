@@ -23,24 +23,39 @@ import (
 // supervisor reassigned it, the agent came back and took it, or another sweep got
 // there first, nothing is overwritten and false is returned. The contact's carteira
 // is not touched: the conversation is being redistributed, the relationship stays.
-// toAgentEvent is the audit reason used when a new agent receives it.
+// toAgentEvent is the audit reason used when a new agent receives it, toQueueEvent
+// when it goes back to the team's queue.
+//
+// An attendance with no team (one the agent opened themselves) is parked in the
+// agent's own team first: a queue entry with no team is visible to nobody but
+// conversations:view_all, so it would vanish from everyone's list.
 //
 // awayAgent is the agent this attendance was selected for. The transfer is loaded
 // after the selection, so it may already belong to someone else (another sweep
 // moved it a moment ago); acting on whoever owns it now would take it from a
 // colleague who is not away. It is only moved when its owner still is awayAgent.
-func (a *App) reassignAwayTransfer(t *models.AgentTransfer, awayAgent uuid.UUID, toAgentEvent string) bool {
+func (a *App) reassignAwayTransfer(t *models.AgentTransfer, awayAgent uuid.UUID, toAgentEvent, toQueueEvent string) bool {
 	if t.AgentID == nil || *t.AgentID != awayAgent {
 		return false
 	}
 	from := awayAgent
 
-	var to *uuid.UUID
-	if t.TeamID != nil && a.Assigner != nil {
-		to = a.Assigner.AssignToTeam(*t.TeamID, t.OrganizationID, []uuid.UUID{from}, assignment.ChatLoadCounter)
+	updates := map[string]any{}
+	teamID := t.TeamID
+	if teamID == nil {
+		if home, ok := a.agentHomeTeam(from); ok {
+			teamID = &home
+			updates["team_id"] = home
+		}
 	}
 
-	moved, err := a.moveTransfer(a.DB, t.ID, &from, map[string]any{"agent_id": to})
+	var to *uuid.UUID
+	if teamID != nil && a.Assigner != nil {
+		to = a.Assigner.AssignToTeam(*teamID, t.OrganizationID, []uuid.UUID{from}, assignment.ChatLoadCounter)
+	}
+	updates["agent_id"] = to
+
+	moved, err := a.moveTransfer(a.DB, t.ID, &from, updates)
 	if err != nil {
 		a.Log.Error("Failed to reassign attendance of an away agent", "error", err, "transfer_id", t.ID)
 		return false
@@ -49,17 +64,46 @@ func (a *App) reassignAwayTransfer(t *models.AgentTransfer, awayAgent uuid.UUID,
 		return false // changed by someone else in the meantime
 	}
 
-	event := distEventReturnedAwayTimeout
+	event := toQueueEvent
 	if to != nil {
 		event = toAgentEvent
 	}
 	a.auditDistribution(t.OrganizationID, nil, t.ID, event, &from, to, "")
 	t.AgentID = to
+	t.TeamID = teamID
 	a.broadcastTransferAssigned(t)
 	if to != nil {
 		a.dispatchTransferAssignedWebhook(t, *to)
 	}
 	return true
+}
+
+// agentHomeTeam is the team an agent belongs to first (by membership date), where
+// their teamless attendances are parked when they leave their hands.
+func (a *App) agentHomeTeam(agentID uuid.UUID) (uuid.UUID, bool) {
+	var m models.TeamMember
+	if a.DB.Where("user_id = ?", agentID).Order("created_at").Limit(1).Find(&m).RowsAffected == 1 {
+		return m.TeamID, true
+	}
+	return uuid.Nil, false
+}
+
+// handOverWaitingAttendances moves, of one agent's active attendances, only those
+// in which the customer is waiting, through the team's distribution
+// (reassignAwayTransfer). The others stay with the agent and the carteira is kept.
+// It returns how many were moved.
+func (a *App) handOverWaitingAttendances(orgID, agentID uuid.UUID, toAgentEvent, toQueueEvent string) int {
+	moved := 0
+	for _, id := range a.customerWaitingTransferIDs(orgID, agentID) {
+		var t models.AgentTransfer
+		if err := a.DB.Preload("Contact").First(&t, "id = ?", id).Error; err != nil {
+			continue
+		}
+		if a.reassignAwayTransfer(&t, agentID, toAgentEvent, toQueueEvent) {
+			moved++
+		}
+	}
+	return moved
 }
 
 // dispatchTransferAssignedWebhook tells integrations an attendance now has a new
@@ -128,7 +172,7 @@ func (a *App) ReevaluateOnCustomerReply(orgID, contactID uuid.UUID) {
 	if !a.isCustomerWaiting(t.ID) {
 		return
 	}
-	if a.reassignAwayTransfer(&t, *t.AgentID, distEventReassignedCustomerWaiting) {
+	if a.reassignAwayTransfer(&t, *t.AgentID, distEventReassignedCustomerWaiting, distEventReturnedAwayTimeout) {
 		a.Log.Info("Reassigned attendance after the customer wrote to an away agent",
 			"transfer_id", t.ID, "contact_id", contactID)
 	}
