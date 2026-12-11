@@ -277,6 +277,10 @@ test.describe('Disconnect grace period (60s)', () => {
   test('staying disconnected past 60s returns the attendance to the queue', async ({ browser }) => {
     const agent = await makeAgent('grace-return')
     const contactId = await newContact('grace-return')
+    // The customer is waiting for a reply: only such attendances leave on a disconnection.
+    await execSQL(`
+      INSERT INTO messages (id, organization_id, whats_app_account, contact_id, direction, message_type, content, status, created_at, updated_at)
+      VALUES (gen_random_uuid(), '${orgId}', '${accountName}', '${contactId}', 'incoming', 'text', 'still there?', 'delivered', NOW() - INTERVAL '1 minute', NOW())`)
     const transferId = await seedTransfer(contactId, agent.user.id)
 
     const session = await connectAgent(browser, agent)
