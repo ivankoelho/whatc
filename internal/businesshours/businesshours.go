@@ -84,3 +84,52 @@ func Schedule(hours models.JSONBArray) []DayHours {
 	}
 	return out
 }
+
+// OpenDuration is how much of the span [from, to) falls inside the configured hours, by the same
+// per-day rule as Schedule and Within: a day is open from start up to and including the minute of
+// end, so "08:00"-"18:00" counts ten hours and one minute, exactly the minutes Within calls open.
+// Days are read in from's location, the same server clock Within uses. A span that is empty or
+// runs backwards counts nothing.
+func OpenDuration(hours models.JSONBArray, from, to time.Time) time.Duration {
+	if !to.After(from) {
+		return 0
+	}
+	to = to.In(from.Location())
+	sched := Schedule(hours)
+
+	var total time.Duration
+	day := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, from.Location())
+	// A long disconnection never needs more than a year of days to pass any tolerance this is
+	// used for; the bound keeps a corrupt timestamp from turning a sweep into a long loop.
+	for i := 0; i < 366 && day.Before(to); i++ {
+		d := sched[day.Weekday()]
+		if d.Open {
+			open, okS := clockOn(day, d.Start)
+			end, okE := clockOn(day, d.End)
+			if okS && okE {
+				shut := end.Add(time.Minute)
+				lo, hi := open, shut
+				if from.After(lo) {
+					lo = from
+				}
+				if to.Before(hi) {
+					hi = to
+				}
+				if hi.After(lo) {
+					total += hi.Sub(lo)
+				}
+			}
+		}
+		day = day.AddDate(0, 0, 1)
+	}
+	return total
+}
+
+// clockOn places an "HH:MM" text on the given day.
+func clockOn(day time.Time, hhmm string) (time.Time, bool) {
+	t, err := time.Parse("15:04", hhmm)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.Date(day.Year(), day.Month(), day.Day(), t.Hour(), t.Minute(), 0, 0, day.Location()), true
+}

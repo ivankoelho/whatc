@@ -176,3 +176,38 @@ func (a *App) presenceSince(orgID uuid.UUID, states map[uuid.UUID]models.AgentSt
 	}
 	return out
 }
+
+// offlineSince is the persisted disconnect clock of the offline release: when the
+// agent, who is not connected now, stopped being connected. It is read from the
+// presence log so a restart does not reset it:
+//
+//   - an open offline interval: since it started;
+//   - the last interval was closed by a restart: if it was offline, since it
+//     started (the agent was already gone before the restart); otherwise since the
+//     restart, which is when the connection was dropped and never came back;
+//   - anything else (no log, or a log that still says connected because the hub
+//     event has not been recorded yet): now, the clock starts at this sighting.
+func (a *App) offlineSince(orgID, userID uuid.UUID, now time.Time) time.Time {
+	var last models.AgentPresenceLog
+	if err := a.DB.Where("organization_id = ? AND user_id = ?", orgID, userID).
+		Order("started_at DESC").Limit(1).Find(&last).Error; err != nil || last.ID == uuid.Nil {
+		return now
+	}
+	switch {
+	case last.EndedAt == nil && last.State == models.AgentStateOffline:
+		return earliest(last.StartedAt, now)
+	case last.EndedAt != nil && last.ClosedReason == models.PresenceClosedRestart:
+		if last.State == models.AgentStateOffline {
+			return earliest(last.StartedAt, now)
+		}
+		return earliest(*last.EndedAt, now)
+	}
+	return now
+}
+
+func earliest(t, now time.Time) time.Time {
+	if t.After(now) {
+		return now
+	}
+	return t
+}

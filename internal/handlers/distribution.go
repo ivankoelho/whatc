@@ -237,6 +237,7 @@ const (
 	distEventReturnedOffline           = "returned_offline"            // returned because the agent stayed disconnected past the grace
 	distEventReturnedAwayTimeout       = "returned_away_timeout"       // returned because the agent stayed away past the organization's tolerance
 	distEventReassignedAwayTimeout     = "reassigned_away_timeout"     // handed to another agent because the owner stayed away past the tolerance
+	distEventReassignedOffline         = "reassigned_offline"          // handed to another agent because the owner stayed disconnected past the grace with the customer waiting
 	distEventReassignedCustomerWaiting = "reassigned_customer_waiting" // handed to another agent because the customer wrote to an agent away past the tolerance
 	distEventAutoAssigned              = "auto_assigned"               // chosen by the distribution strategy
 	distEventQueued                    = "queued"                      // no eligible agent: left in the queue

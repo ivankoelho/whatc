@@ -39,6 +39,12 @@ type AgentAssignmentConfig struct {
 	// network, sleeping laptop) before their attendances go back to the queue. Independent of
 	// the away tolerance above. Default 1 = the original fixed 60 s window.
 	OfflineReleaseAfterMins int `gorm:"column:offline_release_after_mins;not null;default:1" json:"offline_release_after_mins"`
+	// OfflineReleaseEnabled is the organization's switch for the offline release as a whole.
+	// On (the default, and the state of every existing organization): an agent disconnected
+	// past OfflineReleaseAfterMins loses only the attendances in which the customer is
+	// waiting. Off: being disconnected never takes an attendance from the agent; only a
+	// person (or the away tolerance) does.
+	OfflineReleaseEnabled bool `gorm:"column:offline_release_enabled;not null;default:true" json:"offline_release_enabled"`
 }
 
 // SLAConfig holds SLA tracking settings

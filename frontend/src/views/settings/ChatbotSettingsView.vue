@@ -94,6 +94,7 @@ const chatbotSettings = ref({
   sign_with_agent_name: false,
   away_reassign_enabled: false,
   away_reassign_after_mins: 10,
+  offline_release_enabled: true,
   offline_release_after_mins: 1
 })
 
@@ -192,6 +193,7 @@ onMounted(async () => {
         sign_with_agent_name: chatbotData.settings.sign_with_agent_name === true,
         away_reassign_enabled: chatbotData.settings.away_reassign_enabled === true,
         away_reassign_after_mins: chatbotData.settings.away_reassign_after_mins || 10,
+        offline_release_enabled: chatbotData.settings.offline_release_enabled !== false,
         offline_release_after_mins: chatbotData.settings.offline_release_after_mins || 1
       }
 
@@ -267,6 +269,7 @@ async function saveAgentSettings() {
       away_reassign_enabled: chatbotSettings.value.away_reassign_enabled,
       // An empty or out-of-range field would be rejected by the server: keep it in 1..1440.
       away_reassign_after_mins: Math.min(1440, Math.max(1, Math.round(Number(chatbotSettings.value.away_reassign_after_mins)) || 10)),
+      offline_release_enabled: chatbotSettings.value.offline_release_enabled,
       offline_release_after_mins: Math.min(1440, Math.max(1, Math.round(Number(chatbotSettings.value.offline_release_after_mins)) || 1))
     })
     toast.success(t('chatbotSettings.agentSettingsSaved'))
@@ -536,7 +539,18 @@ function removeEscalationUser(userId: string) {
 
                 <Separator />
 
-                <div class="flex items-center justify-between gap-4 py-2">
+                <div class="flex items-center justify-between py-2">
+                  <div>
+                    <p class="font-medium">{{ $t('chatbotSettings.offlineReleaseEnabled') }}</p>
+                    <p class="text-sm text-muted-foreground">{{ $t('chatbotSettings.offlineReleaseEnabledDesc') }}</p>
+                  </div>
+                  <Switch
+                    :checked="chatbotSettings.offline_release_enabled"
+                    @update:checked="chatbotSettings.offline_release_enabled = $event"
+                  />
+                </div>
+
+                <div v-if="chatbotSettings.offline_release_enabled" class="flex items-center justify-between gap-4 py-2 pl-4">
                   <div>
                     <p class="font-medium">{{ $t('chatbotSettings.offlineRelease') }}</p>
                     <p class="text-sm text-muted-foreground">{{ $t('chatbotSettings.offlineReleaseDesc') }}</p>

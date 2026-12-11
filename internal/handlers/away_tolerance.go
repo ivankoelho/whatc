@@ -101,15 +101,7 @@ func (r *PresenceReaper) sweepAwayOrganization(orgID uuid.UUID, mins int, now ti
 		// the agent is the one waiting for the customer there is nothing urgent: it
 		// stays with them, and if the customer writes later it is handed over then
 		// (ReevaluateOnCustomerReply).
-		for _, id := range r.app.customerWaitingTransferIDs(orgID, agentID) {
-			var t models.AgentTransfer
-			if err := r.app.DB.Preload("Contact").First(&t, "id = ?", id).Error; err != nil {
-				continue
-			}
-			if r.app.reassignAwayTransfer(&t, agentID, distEventReassignedAwayTimeout) {
-				released++
-			}
-		}
+		released += r.app.handOverWaitingAttendances(orgID, agentID, distEventReassignedAwayTimeout, distEventReturnedAwayTimeout)
 	}
 	return released
 }
