@@ -72,3 +72,20 @@ func TestSchedule_UsesTheSameRulePerDay(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenDuration_CountsOnlyTheOpenMinutes(t *testing.T) {
+	// 2026-10-05 is a Monday; Monday and Tuesday open 08:00-18:00, the rest closed.
+	hours := models.JSONBArray{day(1, true, "08:00", "18:00"), day(2, true, "08:00", "18:00")}
+	ts := func(s string) time.Time { v, _ := time.Parse("2006-01-02 15:04", s); return v }
+
+	assert.Equal(t, 30*time.Minute, businesshours.OpenDuration(hours, ts("2026-10-05 12:00"), ts("2026-10-05 12:30")), "inside the day")
+	assert.Zero(t, businesshours.OpenDuration(hours, ts("2026-10-05 19:00"), ts("2026-10-06 07:59")), "the whole night is closed")
+	assert.Equal(t, 10*time.Minute, businesshours.OpenDuration(hours, ts("2026-10-05 17:51"), ts("2026-10-05 23:00")),
+		"up to and including the minute of end, like Within")
+	assert.Equal(t, 70*time.Minute, businesshours.OpenDuration(hours, ts("2026-10-05 17:00"), ts("2026-10-06 08:09")),
+		"an evening disconnection only starts counting again when the store opens")
+	assert.Equal(t, 30*time.Minute, businesshours.OpenDuration(hours, ts("2026-10-03 10:00"), ts("2026-10-05 08:30")),
+		"a closed weekend counts nothing")
+	assert.Zero(t, businesshours.OpenDuration(hours, ts("2026-10-05 12:30"), ts("2026-10-05 12:00")), "backwards span")
+	assert.Zero(t, businesshours.OpenDuration(nil, ts("2026-10-05 08:00"), ts("2026-10-05 18:00")), "no hours configured")
+}

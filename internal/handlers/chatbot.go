@@ -32,6 +32,7 @@ type ChatbotSettingsResponse struct {
 	AwayReassignEnabled          bool              `json:"away_reassign_enabled"`
 	AwayReassignAfterMins        int               `json:"away_reassign_after_mins"`
 	OfflineReleaseAfterMins      int               `json:"offline_release_after_mins"`
+	OfflineReleaseEnabled        bool              `json:"offline_release_enabled"`
 	AIEnabled                    bool              `json:"ai_enabled"`
 	AIProvider                   models.AIProvider `json:"ai_provider"`
 	AIModel                      string            `json:"ai_model"`
@@ -206,6 +207,7 @@ func (a *App) GetChatbotSettings(r *fastglue.Request) error {
 		AwayReassignEnabled:          settings.AgentAssignment.AwayReassignEnabled,
 		AwayReassignAfterMins:        settings.AgentAssignment.AwayReassignAfterMins,
 		OfflineReleaseAfterMins:      settings.AgentAssignment.OfflineReleaseAfterMins,
+		OfflineReleaseEnabled:        settings.AgentAssignment.OfflineReleaseEnabled,
 		// AI
 		AIEnabled:           settings.AI.Enabled,
 		AIProvider:          settings.AI.Provider,
@@ -272,6 +274,7 @@ func chatbotAgentsSnapshot(s *models.ChatbotSettings) map[string]any {
 		"away_reassign_enabled":           s.AgentAssignment.AwayReassignEnabled,
 		"away_reassign_after_mins":        s.AgentAssignment.AwayReassignAfterMins,
 		"offline_release_after_mins":      s.AgentAssignment.OfflineReleaseAfterMins,
+		"offline_release_enabled":         s.AgentAssignment.OfflineReleaseEnabled,
 	}
 }
 
@@ -350,6 +353,7 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 		AwayReassignEnabled          *bool              `json:"away_reassign_enabled"`
 		AwayReassignAfterMins        *int               `json:"away_reassign_after_mins"`
 		OfflineReleaseAfterMins      *int               `json:"offline_release_after_mins"`
+		OfflineReleaseEnabled        *bool              `json:"offline_release_enabled"`
 		AIEnabled                    *bool              `json:"ai_enabled"`
 		AIProvider                   *models.AIProvider `json:"ai_provider"`
 		AIAPIKey                     *string            `json:"ai_api_key"`
@@ -427,7 +431,7 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 		settings = models.ChatbotSettings{
 			BaseModel:       models.BaseModel{ID: uuid.New()},
 			OrganizationID:  orgID,
-			AgentAssignment: models.AgentAssignmentConfig{AwayReassignAfterMins: defaultAwayReassignMins, OfflineReleaseAfterMins: minOfflineReleaseMins},
+			AgentAssignment: models.AgentAssignmentConfig{AwayReassignAfterMins: defaultAwayReassignMins, OfflineReleaseAfterMins: minOfflineReleaseMins, OfflineReleaseEnabled: true},
 		}
 	}
 
@@ -446,7 +450,8 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 		req.FallbackButtons != nil || req.SessionTimeoutMinutes != nil
 	agentsTouched := req.AllowAgentQueuePickup != nil || req.AssignToSameAgent != nil ||
 		req.AgentCurrentConversationOnly != nil || req.StrictConversationVisibility != nil ||
-		req.SignWithAgentName != nil || req.AwayReassignEnabled != nil || req.AwayReassignAfterMins != nil || req.OfflineReleaseAfterMins != nil
+		req.SignWithAgentName != nil || req.AwayReassignEnabled != nil || req.AwayReassignAfterMins != nil || req.OfflineReleaseAfterMins != nil ||
+		req.OfflineReleaseEnabled != nil
 	hoursTouched := req.BusinessHoursEnabled != nil || req.BusinessHours != nil ||
 		req.OutOfHoursMessage != nil || req.AllowAutomatedOutsideHours != nil
 	slaTouched := req.SLAEnabled != nil || req.SLAResponseMinutes != nil ||
@@ -567,6 +572,9 @@ func (a *App) UpdateChatbotSettings(r *fastglue.Request) error {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "offline_release_after_mins must be between 1 and 1440", nil, "")
 		}
 		settings.AgentAssignment.OfflineReleaseAfterMins = *req.OfflineReleaseAfterMins
+	}
+	if req.OfflineReleaseEnabled != nil {
+		settings.AgentAssignment.OfflineReleaseEnabled = *req.OfflineReleaseEnabled
 	}
 
 	// AI Settings
