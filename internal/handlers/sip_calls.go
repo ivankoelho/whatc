@@ -226,22 +226,27 @@ func (a *App) UpdateSIPCall(r *fastglue.Request) error {
 // HeartbeatSIPCall keeps a live call from being declared lost.
 func (a *App) HeartbeatSIPCall(r *fastglue.Request) error {
 	return a.changeSIPCall(r, func(c *models.CallLog, now time.Time) (bool, int, string) {
-		if sipCallTimedOut(c) {
-			recoverSIPCall(c, "heartbeat", now)
-			return true, 0, ""
-		}
-		if !sipCallLive(c.Status) {
-			return false, 0, ""
-		}
-		c.LastSeenAt = &now
-		return true, 0, ""
+		return touchSIPCall(c, now), 0, ""
 	})
+}
+
+// touchSIPCall is the proof of life of a call; it reports whether the row changed.
+func touchSIPCall(c *models.CallLog, now time.Time) bool {
+	if sipCallTimedOut(c) {
+		recoverSIPCall(c, "heartbeat", now)
+		return true
+	}
+	if !sipCallLive(c.Status) {
+		return false
+	}
+	c.LastSeenAt = &now
+	return true
 }
 
 var errSIPRefused = errors.New("refused")
 
-// changeSIPCall loads the caller's own softphone call under a row lock, authorizes by
-// the direction STORED in it (never by the request) and saves what change did.
+// changeSIPCall applies change to the caller's own softphone call, authorized by the
+// direction STORED in it (never by the request).
 func (a *App) changeSIPCall(r *fastglue.Request, change func(*models.CallLog, time.Time) (changed bool, code int, msg string)) error {
 	orgID, userID, err := a.getOrgAndUserID(r)
 	if err != nil {
@@ -254,8 +259,31 @@ func (a *App) changeSIPCall(r *fastglue.Request, change func(*models.CallLog, ti
 	canRead := a.HasPermission(userID, models.ResourceSIPCalls, models.ActionRead, orgID)
 	canWrite := a.HasPermission(userID, models.ResourceSIPCalls, models.ActionWrite, orgID)
 
-	var row models.CallLog
-	code, msg := 0, ""
+	row, code, msg, err := a.saveSIPCall(orgID, userID, id, func(c *models.CallLog, now time.Time) (bool, int, string) {
+		allowed := canRead
+		if c.Direction == models.CallDirectionOutgoing {
+			allowed = canWrite
+		}
+		if !allowed {
+			return false, fasthttp.StatusForbidden, "Insufficient permissions"
+		}
+		return change(c, now)
+	})
+	switch {
+	case errors.Is(err, errSIPRefused):
+		return r.SendErrorEnvelope(code, msg, nil, "")
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Call not found", nil, "")
+	case err != nil:
+		a.Log.Error("Failed to update softphone call", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update the call", nil, "")
+	}
+	return sendSIPCall(r, &row)
+}
+
+// saveSIPCall loads an agent's softphone call under a row lock and saves what change did.
+// A code other than 0 refuses the change, with errSIPRefused.
+func (a *App) saveSIPCall(orgID, userID, id uuid.UUID, change func(*models.CallLog, time.Time) (changed bool, code int, msg string)) (row models.CallLog, code int, msg string, err error) {
 	err = a.DB.Transaction(func(tx *gorm.DB) error {
 		// One change at a time per agent, taken before any row: mergeSIPLegs touches two rows.
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "sip-calls:"+userID.String()).Error; err != nil {
@@ -265,14 +293,6 @@ func (a *App) changeSIPCall(r *fastglue.Request, change func(*models.CallLog, ti
 			Where("id = ? AND organization_id = ? AND agent_id = ? AND channel = ?", id, orgID, userID, models.CallChannelSIP).
 			First(&row).Error; err != nil {
 			return err
-		}
-		allowed := canRead
-		if row.Direction == models.CallDirectionOutgoing {
-			allowed = canWrite
-		}
-		if !allowed {
-			code, msg = fasthttp.StatusForbidden, "Insufficient permissions"
-			return errSIPRefused
 		}
 		var changed bool
 		before := row.Status
@@ -293,16 +313,7 @@ func (a *App) changeSIPCall(r *fastglue.Request, change func(*models.CallLog, ti
 		}
 		return mergeSIPLegs(tx, &row)
 	})
-	switch {
-	case errors.Is(err, errSIPRefused):
-		return r.SendErrorEnvelope(code, msg, nil, "")
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "Call not found", nil, "")
-	case err != nil:
-		a.Log.Error("Failed to update softphone call", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update the call", nil, "")
-	}
-	return sendSIPCall(r, &row)
+	return row, code, msg, err
 }
 
 // sipLegWindow: how far apart the browsers of one agent may report the same ringing call.

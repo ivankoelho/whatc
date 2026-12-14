@@ -36,6 +36,13 @@ type Config struct {
 	OTP          OTPConfig          `koanf:"otp"`
 	Usage        UsageConfig        `koanf:"usage"`
 	Antimalware  AntimalwareConfig  `koanf:"antimalware"`
+	Push         PushConfig         `koanf:"push"`
+}
+
+// PushConfig is what wakes the Android app. Empty = no push, and then the server does not hold
+// the extensions of the phones either.
+type PushConfig struct {
+	FCMCredentialsFile string `koanf:"fcm_credentials_file"` // service account key of the Firebase project
 }
 
 // AntimalwareConfig points at a clamd daemon on the private network. With Address empty nothing is

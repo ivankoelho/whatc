@@ -1,7 +1,8 @@
 # App Android com telefone que toca fechado — design
 
 Data: 2026-12-14 · Situação: etapa 0 **aprovada** (3 de 3 chamadas atendidas com a VoiceCorp;
-ver `../spikes/android-phase0/README.md`). Etapas 1 a 3 aguardam autorização.
+ver `../spikes/android-phase0/README.md`). Etapa 1 (servidor)
+implementada. Etapas 2 e 3 aguardam autorização.
 
 ## Objetivo
 
@@ -41,7 +42,8 @@ celular ◀────────── voz (WebRTC) ────────�
 - Sessão no servidor só para ramais com celular cadastrado. Quem usa só o navegador não muda.
 - O navegador continua registrado por conta própria; os dois tocam, e o histórico fica com um
   registro por chamada (já implementado).
-- O servidor nunca atende nem recusa sozinho. Sem resposta do celular, a central decide o fim.
+- O servidor nunca atende sozinho, e só recusa (ocupado) uma segunda chamada durante outra, como
+  já faz o navegador. Sem resposta do celular, a central decide o fim.
 - Só o dono do ramal pode ler a oferta ou responder; a primeira resposta vale, as outras
   recebem 409. Depois de atendida, só o aparelho que atendeu pode desligar.
 - Saída da conta, usuário inativo, ramal desligado ou aparelho removido: o push para e a
@@ -49,6 +51,29 @@ celular ◀────────── voz (WebRTC) ────────�
 - A senha do ramal não chega ao celular: ligações feitas pelo app também passam pela sessão
   do servidor.
 - Uma instância por ramal, com trava no Redis, para dois servidores não registrarem o mesmo.
+
+### O que a etapa 1 entrega
+
+| Rota | Uso |
+|---|---|
+| `POST /api/sip/devices` | O app se cadastra a cada abertura (`token`, `name`); até 5 aparelhos por pessoa |
+| `DELETE /api/sip/devices/{id}` | Remove um aparelho; sair da conta também remove o daquela sessão |
+| `GET /api/sip/offers/{call_id}?device_id=` | Oferta SDP da chamada que toca |
+| `POST /api/sip/offers/{call_id}/answer` | `device_id` e `sdp`; o primeiro leva, os outros recebem 409 |
+| `POST /api/sip/offers/{call_id}/hangup` | Recusa ou desliga |
+
+Push: `incoming_call` (`call_id`, `caller_number`, `caller_name`) e `call_ended` (`call_id`,
+`reason`). Liga com `[push] fcm_credentials_file`; sem isso nada muda no servidor.
+
+Limites conhecidos, a resolver na etapa 2 ou no piloto:
+
+- Ligações **feitas** pelo app ainda não passam pela sessão do servidor.
+- Um celular sem abrir o app por mais tempo que a validade do login (7 dias por padrão) deixa de
+  tocar até ser aberto: ele não teria como atender.
+- As requisições do celular precisam chegar à instância que segura o ramal. Com mais de uma
+  instância da API será preciso direcionar.
+- Se a conexão cair enquanto toca, a chamada se perde no celular.
+- `verto.attach` (a central devolver a mídia após reconectar) não é repassado ao celular.
 
 ### App
 

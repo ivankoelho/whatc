@@ -68,6 +68,20 @@ type SIPExtension struct {
 
 func (SIPExtension) TableName() string { return "sip_extensions" }
 
+// SIPDevice is a phone with the Android app. While its owner has one, the server keeps the
+// owner's extension registered and wakes the phone when a call arrives.
+type SIPDevice struct {
+	BaseModel
+	OrganizationID uuid.UUID `gorm:"type:uuid;not null;index:idx_sip_devices_owner" json:"organization_id"`
+	UserID         uuid.UUID `gorm:"type:uuid;not null;index:idx_sip_devices_owner" json:"user_id"`
+	Token          string    `gorm:"type:text;not null;uniqueIndex" json:"-"` // push address of this installation
+	Name           string    `gorm:"size:100" json:"name"`
+	SessionID      string    `gorm:"size:100;index" json:"-"` // login it belongs to: logging out removes the phone
+	LastSeenAt     time.Time `gorm:"not null" json:"last_seen_at"`
+}
+
+func (SIPDevice) TableName() string { return "sip_devices" }
+
 // CallLog represents a voice call record
 type CallLog struct {
 	BaseModel

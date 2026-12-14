@@ -102,6 +102,7 @@ func (a *App) UpdateSIPServer(r *fastglue.Request) error {
 		a.Log.Error("Failed to save the telephony server", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to save the telephony server", nil, "")
 	}
+	a.SIPGateway.Kick()
 	a.logAudit(orgID, userID, "sip_server", orgID, models.AuditActionUpdated, before, req)
 	return r.SendEnvelope(map[string]any{"wss_url": req.WSSURL, "domain": req.Domain, "passwords_erased": erased})
 }
@@ -249,6 +250,7 @@ func (a *App) saveSIPExtension(r *fastglue.Request, orgID, actorID uuid.UUID, cu
 			extra = append(extra, map[string]any{"field": "password", "old_value": "***", "new_value": "***"})
 		}
 	}
+	a.SIPGateway.Kick()
 	a.logAudit(orgID, actorID, "sip_extension", ext.ID, action, before, ext, extra...)
 
 	if err := a.DB.Preload("User").First(&ext, "id = ?", ext.ID).Error; err != nil {
@@ -276,6 +278,7 @@ func (a *App) DeleteSIPExtension(r *fastglue.Request) error {
 		a.Log.Error("Failed to delete softphone extension", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to delete extension", nil, "")
 	}
+	a.SIPGateway.Kick()
 	a.logAudit(orgID, userID, "sip_extension", ext.ID, models.AuditActionDeleted, *ext, nil)
 	return r.SendEnvelope(map[string]any{"deleted": true})
 }
