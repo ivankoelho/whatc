@@ -257,6 +257,10 @@ func (a *App) changeSIPCall(r *fastglue.Request, change func(*models.CallLog, ti
 	var row models.CallLog
 	code, msg := 0, ""
 	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		// One change at a time per agent, taken before any row: mergeSIPLegs touches two rows.
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "sip-calls:"+userID.String()).Error; err != nil {
+			return err
+		}
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id = ? AND organization_id = ? AND agent_id = ? AND channel = ?", id, orgID, userID, models.CallChannelSIP).
 			First(&row).Error; err != nil {
@@ -271,16 +275,23 @@ func (a *App) changeSIPCall(r *fastglue.Request, change func(*models.CallLog, ti
 			return errSIPRefused
 		}
 		var changed bool
+		before := row.Status
 		if changed, code, msg = change(&row, time.Now()); code != 0 {
 			return errSIPRefused
 		}
 		if !changed {
 			return nil
 		}
-		return tx.Model(&models.CallLog{}).Where("id = ?", row.ID).
+		if err := tx.Model(&models.CallLog{}).Where("id = ?", row.ID).
 			Select("Status", "AnsweredAt", "EndedAt", "Duration", "DurationKnown", "DisconnectedBy",
 				"OutcomeReason", "ErrorMessage", "ProviderCallID", "LastSeenAt", "Corrections").
-			Updates(&row).Error
+			Updates(&row).Error; err != nil {
+			return err
+		}
+		if row.Status == before {
+			return nil
+		}
+		return mergeSIPLegs(tx, &row)
 	})
 	switch {
 	case errors.Is(err, errSIPRefused):
@@ -292,6 +303,33 @@ func (a *App) changeSIPCall(r *fastglue.Request, change func(*models.CallLog, ti
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to update the call", nil, "")
 	}
 	return sendSIPCall(r, &row)
+}
+
+// sipLegWindow: how far apart the browsers of one agent may report the same ringing call.
+const sipLegWindow = 2 * time.Second
+
+// mergeSIPLegs keeps one record per incoming call. An extension connected in two browsers
+// rings in both, each with its own call id; the one left unanswered would show up as a
+// missed call next to the answered one (or twice as missed). The extra leg is removed.
+func mergeSIPLegs(tx *gorm.DB, c *models.CallLog) error {
+	if c.Direction != models.CallDirectionIncoming || c.StartedAt == nil {
+		return nil
+	}
+	others := tx.Model(&models.CallLog{}).
+		Where("organization_id = ? AND agent_id = ? AND channel = ? AND direction = ? AND caller_phone = ? AND id <> ?",
+			c.OrganizationID, c.AgentID, models.CallChannelSIP, models.CallDirectionIncoming, c.CallerPhone, c.ID).
+		Where("started_at BETWEEN ? AND ?", c.StartedAt.Add(-sipLegWindow), c.StartedAt.Add(sipLegWindow))
+	switch c.Status {
+	case models.CallStatusAnswered:
+		return others.Where("status = ?", models.CallStatusMissed).Delete(&models.CallLog{}).Error
+	case models.CallStatusMissed:
+		var n int64
+		if err := others.Where("status <> ?", models.CallStatusFailed).Count(&n).Error; err != nil || n == 0 {
+			return err
+		}
+		return tx.Delete(&models.CallLog{}, "id = ?", c.ID).Error
+	}
+	return nil
 }
 
 func sendSIPCall(r *fastglue.Request, c *models.CallLog) error {

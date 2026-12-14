@@ -207,6 +207,7 @@ func TestSIPCall_StateMachine(t *testing.T) {
 		"repeated event changes little": {"outgoing", []ev{{"status": "answered"}, {"status": "answered"}}, "answered", true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			require.NoError(t, e.app.DB.Unscoped().Where("agent_id = ?", e.agent.ID).Delete(&models.CallLog{}).Error) // not a leg of the previous case
 			id := e.start(e.agent, c.direction)
 			for _, b := range c.events {
 				require.Equal(t, 200, e.event(id, b))
@@ -250,6 +251,41 @@ func TestSIPCall_ConcurrentEndingsKeepOne(t *testing.T) {
 	wg.Wait()
 	got := e.row(id)
 	assert.Equal(t, string(got.Status), got.ErrorMessage, "the winner's fields were not mixed with a loser's")
+}
+
+// The same extension connected in two browsers: the provider rings both.
+func TestSIPCall_TwoBrowsersLeaveOneRecord(t *testing.T) {
+	e := newSIPEnv(t)
+	for name, c := range map[string]struct {
+		first, second string // reported by browser A and then by browser B
+		want          models.CallStatus
+	}{
+		"answered, then the other leg ends": {"answered", "missed", "answered"},
+		"the other leg ends first":          {"missed", "answered", "answered"},
+		"nobody answers":                    {"missed", "missed", "missed"},
+		"refused in one":                    {"rejected", "missed", "rejected"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, e.app.DB.Unscoped().Where("agent_id = ?", e.agent.ID).Delete(&models.CallLog{}).Error)
+			a, b := e.start(e.agent, "incoming"), e.start(e.agent, "incoming")
+			require.Equal(t, 200, e.event(a, map[string]any{"status": c.first}))
+			require.Equal(t, 200, e.event(b, map[string]any{"status": c.second}))
+			var rows []models.CallLog
+			require.NoError(t, e.app.DB.Where("agent_id = ?", e.agent.ID).Find(&rows).Error)
+			require.Len(t, rows, 1)
+			assert.Equal(t, c.want, rows[0].Status)
+		})
+	}
+
+	// Two real calls from the same number are two records.
+	require.NoError(t, e.app.DB.Unscoped().Where("agent_id = ?", e.agent.ID).Delete(&models.CallLog{}).Error)
+	old := e.start(e.agent, "incoming")
+	e.event(old, map[string]any{"status": "missed"})
+	require.NoError(t, e.app.DB.Model(&models.CallLog{}).Where("id = ?", old).Update("started_at", time.Now().Add(-10*time.Second)).Error)
+	e.event(e.start(e.agent, "incoming"), map[string]any{"status": "missed"})
+	var n int64
+	e.app.DB.Model(&models.CallLog{}).Where("agent_id = ?", e.agent.ID).Count(&n)
+	assert.EqualValues(t, 2, n)
 }
 
 func TestSIPCall_TimeoutIsCorrectedPerEpisode(t *testing.T) {
