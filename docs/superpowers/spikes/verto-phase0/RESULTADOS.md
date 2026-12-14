@@ -23,3 +23,5 @@ ramal, com `index.html` desta pasta · Servidor: `wss://voicehubatc.voicecorp.co
   houver candidato `srflx`, com limite curto.
 - O método `echo` é negado pelo servidor.
 - `verto.clientReady` traz `reattached_sessions`; a retomada não foi testada.
+- Codecs oferecidos pelo provedor (informado em 2026-12-13): PCMU, PCMA e G729.
+  O navegador já negocia os dois primeiros; nada a configurar.
