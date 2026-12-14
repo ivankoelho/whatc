@@ -66,7 +66,8 @@ async function onMessage(m) {
     return
   }
   const v = m.params || {}
-  log('←', m.method, v.callID || '', v.cause || '')
+  const { sdp: _sdp, dialogParams: _dp, callID: _id, ...info } = v
+  log('←', m.method, info)
   ws.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { method: m.method } }))
   if (m.method === 'verto.invite') {
     if (call) return dialog('verto.bye', { cause: 'USER_BUSY', causeCode: 17 }, { id: v.callID })
@@ -80,7 +81,7 @@ async function onMessage(m) {
     if (v.sdp && call.pc.signalingState === 'have-local-offer') await call.pc.setRemoteDescription({ type: 'answer', sdp: v.sdp })
     $('state').textContent = m.method === 'verto.answer' ? 'em andamento' : 'tocando (áudio antecipado)'
   }
-  if (m.method === 'verto.bye') end(v.cause)
+  if (m.method === 'verto.bye') { if (call.pc) await stats(); end(v.cause) }
 }
 
 async function media(c) {
@@ -106,6 +107,7 @@ async function dial() {
   if (ws?.readyState !== 1) return log('conecte o ramal antes')
   const dest = $('dest').value.replace(/[^\d*#+]/g, ''); if (!dest) return log('informe o número')
   const c = call = { id: crypto.randomUUID(), dest }; $('state').textContent = 'chamando'
+  log('discando', dest.length + ' dígitos, início ' + dest.slice(0, 2))
   try { const pc = await media(c); const sdp = await localSdp(pc, await pc.createOffer()); if (call === c) await dialog('verto.invite', { sdp }) }
   catch (e) { log('ERRO ao ligar:', e.message); if (call === c) end('falha') }
 }
