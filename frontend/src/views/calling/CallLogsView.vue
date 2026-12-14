@@ -24,6 +24,7 @@ const phoneSearch = ref('')
 const statusFilter = ref('all')
 const accountFilter = ref('all')
 const directionFilter = ref('all')
+const channelFilter = ref('all')
 const ivrFlowFilter = ref('all')
 const currentPage = ref(1)
 let searchTimeout: number | null = null
@@ -70,6 +71,7 @@ async function fetchLogs() {
       status: statusFilter.value !== 'all' ? statusFilter.value : undefined,
       account: accountFilter.value !== 'all' ? accountFilter.value : undefined,
       direction: directionFilter.value !== 'all' ? directionFilter.value : undefined,
+      channel: channelFilter.value !== 'all' ? channelFilter.value : undefined,
       ivr_flow_id: ivrFlowFilter.value !== 'all' ? ivrFlowFilter.value : undefined,
       phone: phoneSearch.value || undefined,
       page: currentPage.value,
@@ -121,6 +123,12 @@ async function viewDetail(log: CallLog) {
       })
   }
 }
+
+// The browser went silent in the middle of a phone call: nobody knows how it ended.
+const unknownOutcome = (log: CallLog) => log.outcome_reason === 'client_timeout'
+const statusLabel = (log: CallLog) => t(unknownOutcome(log) ? 'calling.unknownOutcome' : `calling.${log.status}`)
+const accountLabel = (log: CallLog) => (log.channel === 'sip' ? t('calling.channelPhone') : log.whatsapp_account)
+const durationLabel = (log: CallLog) => (log.duration_known === false ? '—' : formatDuration(log.duration))
 
 function formatDuration(seconds: number): string {
   if (!seconds) return '-'
@@ -203,7 +211,7 @@ onMounted(async () => {
   }
 })
 
-watch([statusFilter, accountFilter, directionFilter, ivrFlowFilter], () => {
+watch([statusFilter, accountFilter, directionFilter, channelFilter, ivrFlowFilter], () => {
   currentPage.value = 1
   fetchLogs()
 })
@@ -218,8 +226,8 @@ watch(phoneSearch, () => {
 </script>
 
 <template>
-  <div class="p-6 space-y-6">
-    <div class="flex items-center justify-between">
+  <div class="p-6 max-md:p-3 space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-2xl font-bold">{{ t('calling.callLogs') }}</h1>
         <p class="text-muted-foreground">{{ t('calling.callLogsDesc') }}</p>
@@ -242,10 +250,10 @@ watch(phoneSearch, () => {
     <!-- Filters -->
     <Card v-if="!error">
       <CardContent class="pt-6">
-        <div class="flex gap-4 flex-wrap items-center">
-          <SearchInput v-model="phoneSearch" :placeholder="t('calling.searchByPhone')" class="w-48" />
+        <div class="flex gap-4 flex-wrap items-center max-md:grid max-md:grid-cols-2 max-md:gap-2">
+          <SearchInput v-model="phoneSearch" :placeholder="t('calling.searchByPhone')" class="w-48 max-md:col-span-2 max-md:w-full" />
           <Select v-model="statusFilter">
-            <SelectTrigger class="w-48">
+            <SelectTrigger class="w-48 max-md:w-full" :aria-label="t('calling.filterByStatus')">
               <SelectValue :placeholder="t('calling.filterByStatus')" />
             </SelectTrigger>
             <SelectContent>
@@ -256,7 +264,7 @@ watch(phoneSearch, () => {
           </Select>
 
           <Select v-model="directionFilter">
-            <SelectTrigger class="w-48">
+            <SelectTrigger class="w-48 max-md:w-full" :aria-label="t('calling.filterByDirection')">
               <SelectValue :placeholder="t('calling.filterByDirection')" />
             </SelectTrigger>
             <SelectContent>
@@ -266,8 +274,19 @@ watch(phoneSearch, () => {
             </SelectContent>
           </Select>
 
+          <Select v-model="channelFilter">
+            <SelectTrigger class="w-48 max-md:w-full" :aria-label="t('calling.filterByChannel')">
+              <SelectValue :placeholder="t('calling.filterByChannel')" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{{ t('calling.allChannels') }}</SelectItem>
+              <SelectItem value="whatsapp">WhatsApp</SelectItem>
+              <SelectItem value="sip">{{ t('calling.channelPhone') }}</SelectItem>
+            </SelectContent>
+          </Select>
+
           <Select v-model="ivrFlowFilter">
-            <SelectTrigger class="w-48">
+            <SelectTrigger class="w-48 max-md:w-full" :aria-label="t('calling.filterByIVRFlow')">
               <SelectValue :placeholder="t('calling.filterByIVRFlow')" />
             </SelectTrigger>
             <SelectContent>
@@ -279,7 +298,7 @@ watch(phoneSearch, () => {
           </Select>
 
           <Select v-model="accountFilter">
-            <SelectTrigger class="w-48">
+            <SelectTrigger class="w-48 max-md:w-full" :aria-label="t('calling.filterByAccount')">
               <SelectValue :placeholder="t('calling.filterByAccount')" />
             </SelectTrigger>
             <SelectContent>
@@ -324,14 +343,14 @@ watch(phoneSearch, () => {
             </span>
           </template>
           <template #cell-status="{ item: log }">
-            <Badge :variant="statusVariant(log.status)">
+            <Badge :variant="unknownOutcome(log) ? 'outline' : statusVariant(log.status)">
               <component :is="statusIcon(log.status)" class="h-3 w-3 mr-1" />
-              {{ t(`calling.${log.status}`) }}
+              {{ statusLabel(log) }}
             </Badge>
           </template>
           <template #cell-duration="{ item: log }">
             <span class="inline-flex items-center gap-1.5">
-              {{ formatDuration(log.duration) }}
+              {{ durationLabel(log) }}
               <Mic v-if="log.recording_s3_key" class="h-3.5 w-3.5 text-muted-foreground" :title="t('calling.recording')" />
             </span>
           </template>
@@ -350,7 +369,7 @@ watch(phoneSearch, () => {
             {{ log.ivr_flow?.name || '-' }}
           </template>
           <template #cell-whatsapp_account="{ item: log }">
-            {{ log.whatsapp_account }}
+            {{ accountLabel(log) }}
           </template>
           <template #cell-started_at="{ item: log }">
             {{ formatDate(log.started_at || log.created_at) }}
@@ -384,17 +403,17 @@ watch(phoneSearch, () => {
             </div>
             <div>
               <p class="text-muted-foreground">{{ t('calling.status') }}</p>
-              <Badge :variant="statusVariant(selectedLog.status)">
-                {{ t(`calling.${selectedLog.status}`) }}
+              <Badge :variant="unknownOutcome(selectedLog) ? 'outline' : statusVariant(selectedLog.status)">
+                {{ statusLabel(selectedLog) }}
               </Badge>
             </div>
             <div>
               <p class="text-muted-foreground">{{ t('calling.duration') }}</p>
-              <p class="font-medium">{{ formatDuration(selectedLog.duration) }}</p>
+              <p class="font-medium">{{ durationLabel(selectedLog) }}</p>
             </div>
             <div>
               <p class="text-muted-foreground">{{ t('calling.account') }}</p>
-              <p class="font-medium">{{ selectedLog.whatsapp_account }}</p>
+              <p class="font-medium">{{ accountLabel(selectedLog) }}</p>
             </div>
             <div>
               <p class="text-muted-foreground">{{ t('calling.startedAt') }}</p>

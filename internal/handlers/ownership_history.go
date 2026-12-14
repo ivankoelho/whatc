@@ -18,6 +18,7 @@ var ownershipEvents = map[string]bool{
 	distEventReturnedAwayTimeout:       true,
 	distEventReassignedAwayTimeout:     true,
 	distEventReassignedCustomerWaiting: true,
+	distEventReassignedOffline:         true,
 	distEventAutoAssigned:              true,
 	distEventQueued:                    true,
 }

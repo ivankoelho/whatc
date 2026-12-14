@@ -92,6 +92,8 @@ const (
 	ResourceIVRFlows                = "ivr_flows"
 	ResourceCallTransfers           = "call_transfers"
 	ResourceOutgoingCalls           = "outgoing_calls"
+	ResourceSIPCalls                = "sip_calls"
+	ResourceSIPExtensions           = "sip_extensions"
 	ResourceAuditLogs               = "audit_logs"
 	ResourceOccurrences             = "occurrences"
 	ResourceOccurrenceStages        = "occurrences.stages"
@@ -102,6 +104,9 @@ const (
 	ResourceUnits                   = "units"
 	ResourceDepartments             = "departments"
 	ResourceSalesOpportunities      = "sales_opportunities"
+	// CRM comercial (pipeline de vendas). Separado de occurrences.* (Protocolos) de propósito.
+	ResourceCRMStages    = "crm.stages"
+	ResourceCRMPipelines = "crm.pipelines"
 	ResourceXProcessIntegration     = "xprocess_integration"
 	ResourceKnowledge               = "knowledge"
 	ResourceAITools                 = "ai_tools"
@@ -297,6 +302,13 @@ func DefaultPermissions() []Permission {
 		{Resource: ResourceOutgoingCalls, Action: ActionRead, Description: "View outgoing call status"},
 		{Resource: ResourceOutgoingCalls, Action: ActionWrite, Description: "Initiate outgoing calls"},
 
+		// Softphone
+		{Resource: ResourceSIPCalls, Action: ActionRead, Description: "Use the softphone and receive phone calls"},
+		{Resource: ResourceSIPCalls, Action: ActionWrite, Description: "Dial phone numbers on the softphone"},
+		{Resource: ResourceSIPExtensions, Action: ActionRead, Description: "View softphone extensions"},
+		{Resource: ResourceSIPExtensions, Action: ActionWrite, Description: "Create and edit softphone extensions"},
+		{Resource: ResourceSIPExtensions, Action: ActionDelete, Description: "Delete softphone extensions"},
+
 		// Audit Logs
 		{Resource: ResourceAuditLogs, Action: ActionRead, Description: "View audit logs"},
 
@@ -365,6 +377,16 @@ func DefaultPermissions() []Permission {
 		// conceder isso a um papel customizado não teria efeito) — existe só
 		// para aparecer no catálogo/tela de Roles.
 		{Resource: ResourceSalesOpportunities, Action: ActionDelete, Description: "Permanently delete sales opportunities (super admin only)"},
+
+		// CRM comercial — etapas do pipeline. Ler as etapas pela API é coberto por
+		// sales_opportunities:read (o quadro não renderiza sem elas); crm.stages:read
+		// governa ver a configuração. Mover negócios entre etapas é sales_opportunities:write,
+		// independente destas: gerir etapas não dá acesso a negócios e vice-versa.
+		{Resource: ResourceCRMStages, Action: ActionRead, Description: "View the CRM pipeline stage configuration"},
+		{Resource: ResourceCRMStages, Action: ActionWrite, Description: "Create, rename, recolor, reorder and configure CRM stages"},
+		{Resource: ResourceCRMStages, Action: ActionDelete, Description: "Delete CRM stages (moving their deals to another stage)"},
+		// Reservada: criar e renomear pipelines (ainda sem endpoint). Só o admin recebe.
+		{Resource: ResourceCRMPipelines, Action: ActionWrite, Description: "Create and rename CRM pipelines"},
 	}
 }
 
@@ -436,8 +458,12 @@ func SystemRolePermissions() map[string][]string {
 		"ivr_flows:read", "ivr_flows:write", "ivr_flows:delete",
 		"call_transfers:read", "call_transfers:write",
 		"outgoing_calls:read", "outgoing_calls:write",
+		// Softphone: useless without an extension, which only the admin registers
+		"sip_calls:read", "sip_calls:write",
 		// Central de Vendas: o gestor enxerga o funil inteiro, igual a conversations:view_all
 		"sales_opportunities:read", "sales_opportunities:write", "sales_opportunities:view_all",
+		// CRM comercial: o gestor também administra as etapas do pipeline (não os pipelines)
+		"crm.stages:read", "crm.stages:write", "crm.stages:delete",
 	}
 
 	agentPermissions := []string{
@@ -466,8 +492,12 @@ func SystemRolePermissions() map[string][]string {
 		"call_transfers:read", "call_transfers:write",
 		// Outgoing Calls
 		"outgoing_calls:read", "outgoing_calls:write",
+		// Softphone: useless without an extension, which only the admin registers
+		"sip_calls:read", "sip_calls:write",
 		// Central de Vendas: o agente usa a própria carteira
 		"sales_opportunities:read", "sales_opportunities:write",
+		// CRM comercial: vê a configuração das etapas, não a altera
+		"crm.stages:read",
 	}
 
 	return map[string][]string{

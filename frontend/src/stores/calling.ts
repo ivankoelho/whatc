@@ -3,6 +3,7 @@ import { ref, reactive, computed, watch } from 'vue'
 import { callLogsService, ivrFlowsService, callTransfersService, outgoingCallsService, type CallLog, type IVRFlow, type CallTransfer } from '@/services/api'
 import { toast } from 'vue-sonner'
 import { i18n } from '@/i18n'
+import { agentCallHeld, reserveAgentCall } from '@/lib/agent-call-lock'
 
 export const useCallingStore = defineStore('calling', () => {
   // Call Logs state
@@ -33,6 +34,14 @@ export const useCallingStore = defineStore('calling', () => {
   const callDuration = ref(0)
   const isMuted = ref(false)
   let durationTimer: number | null = null
+
+  // One call at a time per agent, phone calls included. Freed by cleanup().
+  let releaseAgent: (() => void) | null = null
+  async function reserveAgent() {
+    const release = await reserveAgentCall()
+    if (!release) throw new Error(i18n.global.t('phone.busyOtherCall'))
+    releaseAgent = release
+  }
 
   // Web Audio API context and source for guaranteed playback on all browsers (immune to 5s autoplay timeout)
   let audioContext: AudioContext | null = null
@@ -155,6 +164,7 @@ export const useCallingStore = defineStore('calling', () => {
     account?: string
     contact_id?: string
     direction?: string
+    channel?: string
     ivr_flow_id?: string
     phone?: string
     from?: string
@@ -277,6 +287,7 @@ export const useCallingStore = defineStore('calling', () => {
   async function acceptTransfer(id: string) {
     // Prime audio synchronously during user gesture
     primeAudio()
+    await reserveAgent()
 
     // Snapshot the transfer before the API call — the server broadcasts
     // call_transfer_connected immediately which removes it from waitingTransfers
@@ -389,7 +400,16 @@ export const useCallingStore = defineStore('calling', () => {
   async function makeOutgoingCall(contactId: string, contactName: string, whatsappAccount: string) {
     // Prime audio synchronously during user gesture
     primeAudio()
+    await reserveAgent()
+    try {
+      await startOutgoingCall(contactId, contactName, whatsappAccount)
+    } catch (err) {
+      cleanup()
+      throw err
+    }
+  }
 
+  async function startOutgoingCall(contactId: string, contactName: string, whatsappAccount: string) {
     // Get microphone access
     let stream: MediaStream
     try {
@@ -538,6 +558,8 @@ export const useCallingStore = defineStore('calling', () => {
   }
 
   function cleanup() {
+    releaseAgent?.()
+    releaseAgent = null
     stopRingTone()
     if (durationTimer) {
       clearInterval(durationTimer)
@@ -671,12 +693,12 @@ export const useCallingStore = defineStore('calling', () => {
     }
   }
 
-  // Ring while an incoming call/transfer waits and this agent isn't already busy.
+  // Ring while an incoming call/transfer waits and this agent isn't already busy (phone calls included).
   watch(
-    () => waitingTransfers.value.length > 0 && !isOnCall.value && !isConnecting.value && !outgoingCallLogId.value,
+    () => waitingTransfers.value.length > 0 && !isOnCall.value && !isConnecting.value && !outgoingCallLogId.value && !agentCallHeld.value,
     (shouldRing) => {
       if (shouldRing) startRingTone()
-      else if (outgoingCallStatus.value !== 'ringing') stopRingTone()
+      else if (outgoingCallStatus.value !== 'ringing' && !agentCallHeld.value) stopRingTone()
     },
   )
 
@@ -729,6 +751,10 @@ export const useCallingStore = defineStore('calling', () => {
     callPermissions,
     getCallPermission,
     setCallPermissionPending,
+    // Shared with the softphone
+    startRingTone,
+    stopRingTone,
+    getICEServers,
     // WS handler
     handleCallEvent
   }

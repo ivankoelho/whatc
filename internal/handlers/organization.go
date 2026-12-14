@@ -503,6 +503,12 @@ func (a *App) CreateOrganization(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create organization", nil, "")
 	}
 
+	if err := database.SeedCRMPipelineForOrg(tx, org.ID); err != nil {
+		tx.Rollback()
+		a.Log.Error("Failed to seed CRM pipeline", "error", err, "org_id", org.ID)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to create organization", nil, "")
+	}
+
 	// Create default chatbot settings
 	chatbotSettings := models.ChatbotSettings{
 		OrganizationID:     org.ID,

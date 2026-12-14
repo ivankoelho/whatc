@@ -48,6 +48,7 @@ export default defineConfig({
             { label: 'Accounts', slug: 'api-reference/accounts' },
             { label: 'Contacts', slug: 'api-reference/contacts' },
             { label: 'Messages', slug: 'api-reference/messages' },
+            { label: 'Protocols (Occurrences)', slug: 'api-reference/occurrences' },
             { label: 'Templates', slug: 'api-reference/templates' },
             { label: 'Flows', slug: 'api-reference/flows' },
             { label: 'Campaigns', slug: 'api-reference/campaigns' },

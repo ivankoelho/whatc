@@ -84,7 +84,7 @@ func TestCreateSalesOpportunity_RetriggersExistingOpenOpportunity(t *testing.T) 
 	req := testutil.NewJSONRequest(t, map[string]any{"contact_id": contact.ID.String(), "interest": "novo pedido"})
 	testutil.SetAuthContext(req, org.ID, agent.ID)
 	require.NoError(t, app.CreateSalesOpportunity(req))
-	assert.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, fasthttp.StatusConflict, testutil.GetResponseStatusCode(req), "the open deal is outside the caller's scope (M6)")
 
 	var count int64
 	require.NoError(t, app.DB.Model(&models.SalesOpportunity{}).Where("contact_id = ?", contact.ID).Count(&count).Error)
@@ -141,7 +141,7 @@ func TestCreateSalesOpportunity_RetriggerDoesNotReassignOwnership(t *testing.T) 
 	req := testutil.NewJSONRequest(t, map[string]any{"contact_id": contact.ID.String()})
 	testutil.SetAuthContext(req, org.ID, otherAgent.ID)
 	require.NoError(t, app.CreateSalesOpportunity(req))
-	assert.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, fasthttp.StatusConflict, testutil.GetResponseStatusCode(req), "the open deal is outside the caller's scope (M6)")
 
 	var opp models.SalesOpportunity
 	require.NoError(t, app.DB.First(&opp, "id = ?", existing.ID).Error)

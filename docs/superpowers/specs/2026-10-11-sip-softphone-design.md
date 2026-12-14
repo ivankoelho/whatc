@@ -1,13 +1,15 @@
 # Softphone SIP no navegador — design
 
-Data: 2026-10-11 · Status: revisão 3 — arquitetura aprovada; fase 1 condicionada
-ao relatório da fase 0. Compatibilidade de migrations, permissões e integração
+Data: 2026-10-11 · Status: **revisão 4 (2026-12-13), aprovada** —
+provedor definido (VoiceCorp) e transporte trocado de SIP sobre WSS (JsSIP) para
+Verto. Fase 1 condicionada ao relatório da fase 0
+(`docs/superpowers/spikes/verto-phase0/RESULTADOS.md`). Compatibilidade de migrations, permissões e integração
 com o código existente ainda precisa ser verificada no repositório (no plano).
 
 ## Objetivo
 
 Atendentes ligam e recebem chamadas telefônicas comuns (PSTN) dentro do Whatc,
-pelo navegador, via SIP sobre WebSocket (WSS) direto com o provedor. Cada
+pelo navegador, via Verto (JSON-RPC sobre WSS, do FreeSWITCH) direto com o provedor. Cada
 atendente tem seu próprio ramal. As chamadas aparecem no mesmo histórico
 (`call_logs`) das chamadas de WhatsApp.
 
@@ -15,8 +17,8 @@ atendente tem seu próprio ramal. As chamadas aparecem no mesmo histórico
 
 | Tema | Decisão |
 |---|---|
-| Arquitetura | Navegador registra e carrega a mídia direto com o provedor (JsSIP). O servidor do Whatc não vê o áudio. |
-| Provedor | Brasileiro, com SIP sobre WSS/WebRTC. **Nome ainda não definido (item em aberto 1).** |
+| Arquitetura | Navegador registra e carrega a mídia direto com o provedor (cliente Verto próprio, sem biblioteca). O servidor do Whatc não vê o áudio. |
+| Provedor | VoiceCorp (PABX em nuvem baseado em FreeSWITCH), Verto em WSS na porta 8082. |
 | Credenciais | Um ramal por atendente. |
 | Escopo geral | Ligar, receber, histórico, espera, transferência, DTMF, gravação. |
 | Entrega | Fases 0 a 3, cada uma com plano e PR próprios a partir da fase 1. |
@@ -32,7 +34,7 @@ atendente tem seu próprio ramal. As chamadas aparecem no mesmo histórico
 
 ## Fases
 
-0. **Spike (descartável).** Página de teste com JsSIP contra um ramal de teste,
+0. **Spike (descartável).** Página de teste contra um ramal de teste,
    rodada pelo dono do ramal. Cada capacidade é concluída como **validada**,
    **não suportada** ou **inconclusiva**, com a evidência:
    registro WSS; ligar e receber; codecs; DTMF; transferência cega e assistida
@@ -43,7 +45,8 @@ atendente tem seu próprio ramal. As chamadas aparecem no mesmo histórico
    produto.
 1. **Núcleo.** Ramais, ligar, receber com toque, mudo, desligar, histórico,
    exclusão mútua, várias abas. Condicionada ao relatório da fase 0.
-2. **Controles.** Espera (re-INVITE), DTMF e **transferência cega**. A
+2. **Controles.** Espera (`verto.modify` hold/unhold), DTMF (`verto.info`) e
+   **transferência cega** (`verto.modify` transfer). A
    transferência assistida entra só se a fase 0 a validar.
 3. **Gravação.** Gravação feita pelo provedor, correlacionada pelo identificador
    que a fase 0 confirmar. Gravação local no navegador **não** é solução (aba
@@ -54,8 +57,11 @@ atendente tem seu próprio ramal. As chamadas aparecem no mesmo histórico
 ### Ramais
 
 Tabela `sip_extensions`: `organization_id`, `user_id` (único por organização),
-`wss_url`, `domain`, `username`, `auth_username` (opcional), `password`,
-`display_name`, `enabled`.
+`username`, `password`, `enabled`. O ramal é cadastrado no próprio usuário (na
+criação ou na edição). Servidor (`wss_url`, `domain`) é único por organização,
+em `organizations.settings`, e fica em Configurações → Integrações → Telefonia.
+Trocar o servidor apaga as senhas gravadas, para que não sejam enviadas a outro
+endereço sem serem digitadas de novo.
 
 - Senha criptografada em repouso, reaproveitando o mecanismo de criptografia de
   chaves de IA existente (`internal/database/ai_key_encryption.go`).
@@ -74,7 +80,8 @@ Tabela `sip_extensions`: `organization_id`, `user_id` (único por organização)
 Colunas novas:
 
 - `channel` (`whatsapp` padrão, `sip`).
-- `sip_call_id` — o identificador **SIP** da chamada. Indexado, **não único**:
+- `provider_call_id` — o `callID` do Verto (gerado pelo navegador na saída e pelo
+  servidor na entrada). Indexado, **não único**:
   encaminhamento, transferência ou vários ramais podem gerar mais de uma linha
   com o mesmo Call-ID, e o provedor pode alterá-lo entre pernas.
 - `client_call_ref` — UUID gerado pelo navegador. É a chave de **idempotência**,
@@ -108,7 +115,7 @@ perder ou manipular eventos.
 | Ler a própria configuração | `GET /api/sip/config` | `sip_calls:read` |
 | Criar registro de chamada recebida | `POST /api/sip/calls` com `direction=incoming` | `sip_calls:read` |
 | Criar registro de chamada de saída (discar para externo) | `POST /api/sip/calls` com `direction=outgoing` | `sip_calls:write` |
-| Atualizar desfecho (atendida, recusada, perdida, encerrada) | `PATCH /api/sip/calls/{id}` | pela direção **persistida** do registro |
+| Atualizar desfecho (atendida, recusada, perdida, encerrada) | `PUT /api/sip/calls/{id}` | pela direção **persistida** do registro |
 | Heartbeat | `POST /api/sip/calls/{id}/heartbeat` | pela direção **persistida** do registro |
 | Gerir ramais | `/api/sip/extensions` | `sip_extensions` |
 
@@ -138,9 +145,9 @@ Estados terminais: `completed`, `rejected`, `missed` e `failed` (exceto
 `failed` com `outcome_reason=client_timeout`, corrigível). Evento tardio sobre
 outro terminal é descartado e logado.
 
-**Autorização pela direção persistida:** no `PATCH` e no heartbeat, a permissão
+**Autorização pela direção persistida:** no `PUT` e no heartbeat, a permissão
 é determinada pela `direction` **já gravada** no registro, nunca pela recebida
-no request. A direção é **imutável** após a criação (o `PATCH` a ignora e um
+no request. A direção é **imutável** após a criação (o `PUT` a ignora e um
 valor divergente responde 422).
 
 **Concorrência:** cada atualização roda em transação com `SELECT … FOR UPDATE`
@@ -180,7 +187,7 @@ chamada:
 
 ## Frontend (fase 1)
 
-- `services/sip.ts`: encapsula o JsSIP (registro, ligar, atender, mudo,
+- `services/sip.ts`: encapsula o Verto (login, ligar, atender, mudo,
   desligar) e expõe eventos simples. Nenhum detalhe SIP vaza para componentes.
 - `stores/sip.ts`: estado do softphone, separado do `calling.ts`.
 - **Estados separados.** Registro: `conectando`, `registrado`, `recusado`,
@@ -205,8 +212,8 @@ chamada:
 
 Regras:
 
-- Chamada recebida enquanto o atendente está ocupado: SIP é recusado com 486
-  (busy) e registrado como `missed`; transferência de WhatsApp segue o fluxo de
+- Chamada recebida enquanto o atendente está ocupado: SIP é recusado com
+  `verto.bye` `USER_BUSY` (17) e registrado como `missed`; transferência de WhatsApp segue o fluxo de
   fila existente, sem tocar no atendente.
 - Logout e troca de organização liberam os dois locks e encerram o registro.
 - `navigator.locks` ausente (navegador antigo): o softphone fica **desativado**
@@ -218,6 +225,10 @@ Regras:
 
 - **Toque.** Reaproveita `startRingTone` / `stopRingTone` de `calling.ts`
   (passam a ser exportados).
+- **ICE sem trickle.** O SDP sai assim que houver candidato `srflx`, com limite
+  de 1 s (valor inicial); a fase 0 mediu cerca de 3 s esperando a coleta inteira.
+- **Reconexão do WSS.** O `sessid` é mantido em memória para o servidor poder
+  retomar a sessão (`reattached_sessions`); falta validar.
 - **ICE.** Reaproveita `GET /api/calls/ice-servers`; a fase 0 valida que as
   credenciais TURN servem ao provedor.
 - **Erros visíveis:** ramal não registrado, registro recusado, sem microfone,
@@ -232,7 +243,7 @@ Regras:
 
 - Isolamento entre organizações e entre agentes (ler/atualizar log alheio → 404).
 - Idempotência: criar 2x com o mesmo `client_call_ref` devolve o mesmo registro;
-  nunca o de outro agente; duas pernas com o mesmo `sip_call_id` não colidem.
+  nunca o de outro agente; duas pernas com o mesmo `provider_call_id` não colidem.
 - Máquina de estados: cada linha da tabela (incluindo `initiating → answered`),
   eventos fora de ordem, duplicados, concorrentes (dois requests diferentes na
   mesma chamada), `duration_known` em cancelamento legítimo vs `completed` sem
@@ -241,7 +252,7 @@ Regras:
   `last_seen_at`, permite encerramento normal, segundo episódio de timeout
   corrigível, `corrections` registra cada um; heartbeat concorrente ao reaper
   impede a marcação (revalidação após o lock).
-- Autorização pela direção persistida: `PATCH`/heartbeat com `direction`
+- Autorização pela direção persistida: `PUT`/heartbeat com `direction`
   divergente no request não escala permissão; direção imutável.
 - `client_call_ref` gerado antes de atender/recusar: chamada recusada por
   ocupação já tem referência, e retries não duplicam.
@@ -249,7 +260,7 @@ Regras:
 - Chamadas entre dois atendentes da mesma organização.
 - Chamada SIP em uma aba e WhatsApp em outra (deve bloquear); token impede que
   evento atrasado libere reserva alheia.
-- Chamada recebida com atendente ocupado (486 e `missed`).
+- Chamada recebida com atendente ocupado (`USER_BUSY` e `missed`).
 - Duas abas: só uma registra; a segunda assume ao fechar a primeira; logout e
   troca de organização liberam os locks.
 - Perda de rede (reconexão do registro; chamada sem heartbeat) e suspensão da aba.
@@ -270,7 +281,9 @@ Regras:
 
 ## Itens em aberto
 
-1. Nome do provedor brasileiro. **Bloqueia a execução do spike** (fase 0).
+1. Chamada de saída para número externo é encerrada pela central da VoiceCorp.
+   **Bloqueia a entrega da fase 1**, não o desenvolvimento contra ramais, se o
+   usuário autorizar essa exceção ao critério da fase 0.
 2. Valores finais de heartbeat/reaper (iniciais: 30s e 3 min), a validar nos
    testes de suspensão e reconexão.
 3. Transferência assistida na fase 2: depende do relatório da fase 0.

@@ -12,5 +12,13 @@ func (a *App) NextOpportunityNumberForTest(orgID uuid.UUID, day time.Time) (stri
 }
 
 func (a *App) CreateOrRetriggerSalesOpportunityForTest(contact *models.Contact, sourceTransferID *uuid.UUID) (*models.SalesOpportunity, error) {
-	return a.createOrRetriggerSalesOpportunity(contact, sourceTransferID, models.SalesOpportunityEventSourceSystem, "", nil, nil)
+	opp, _, err := a.createOrRetriggerSalesOpportunity(contact, sourceTransferID, models.SalesOpportunityEventSourceSystem, "", nil, nil, nil)
+	return opp, err
+}
+
+// SetOpportunitySuffixForTest swaps the random 4-digit draw; call the returned func to restore it.
+func (a *App) SetOpportunitySuffixForTest(fn func() int) (restore func()) {
+	old := opportunitySuffix
+	opportunitySuffix = fn
+	return func() { opportunitySuffix = old }
 }

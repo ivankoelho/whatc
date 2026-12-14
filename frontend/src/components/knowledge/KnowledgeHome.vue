@@ -127,7 +127,7 @@ defineExpose({ refresh: () => { loadHome(); if (inResults.value) loadResults(1) 
         <p class="mt-2 text-sm text-white/80 sm:text-base">{{ t('knowledge.homeSubtitle') }}</p>
 
         <form class="mt-8 flex items-stretch overflow-hidden rounded-2xl bg-white shadow-xl shadow-black/20 dark:bg-[#141416]" role="search" @submit.prevent="loadResults(1)">
-          <label class="flex min-w-0 flex-1 items-center gap-3 px-5">
+          <label class="flex min-w-0 flex-1 items-center gap-3 px-5 max-sm:gap-2 max-sm:px-3">
             <Search class="h-5 w-5 shrink-0 text-gray-400" aria-hidden="true" />
             <span class="sr-only">{{ t('knowledge.homeSearchPlaceholder') }}</span>
             <input
@@ -140,7 +140,7 @@ defineExpose({ refresh: () => { loadHome(); if (inResults.value) loadResults(1) 
           </label>
           <Select v-model="typeFilter">
             <SelectTrigger
-              class="h-14 w-44 shrink-0 rounded-none border-0 border-l px-4 border-gray-200 bg-gray-50 text-[13px] text-gray-700 focus:ring-0 dark:border-white/10 dark:bg-white/5 dark:text-white/80"
+              class="h-14 w-44 max-sm:w-32 shrink-0 rounded-none border-0 border-l px-4 max-sm:px-3 border-gray-200 bg-gray-50 text-[13px] text-gray-700 focus:ring-0 dark:border-white/10 dark:bg-white/5 dark:text-white/80"
               :aria-label="t('knowledge.colType')"
             >
               <SelectValue />

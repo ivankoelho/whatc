@@ -135,10 +135,10 @@ func (d *pdfDoc) block(x, w float64, text string, size float64, bold bool, c rgb
 func (d *pdfDoc) section(num, title, subtitle string) {
 	d.ensure(54)
 	d.y -= 10
-	d.rect(repLeft, d.y-20, repWidth, 20, colBand)
+	d.rect(repLeft, d.y-20, d.contentW(), 20, colBand)
 	d.rect(repLeft, d.y-20, 3, 20, colAccent)
 	d.textAt(repLeft+10, d.y-14, num+"  "+strings.ToUpper(title), 10, true, colInk)
-	d.textRight(repLeft+repWidth-8, d.y-14, "SEÇÃO "+num, 7.5, true, colMuted)
+	d.textRight(repLeft+d.contentW()-8, d.y-14, "SEÇÃO "+num, 7.5, true, colMuted)
 	d.y -= 24
 	if subtitle != "" {
 		d.textAt(repLeft+10, d.y-9, subtitle, 8.5, false, colMuted)
@@ -148,11 +148,16 @@ func (d *pdfDoc) section(num, title, subtitle string) {
 
 type reportCell struct{ label, value string }
 
-// grid lays label/value pairs out in two columns; a value that does not fit wraps inside its cell.
+// grid lays label/value pairs out in two columns (four on a landscape page); a value that does not fit wraps
+// inside its cell.
 func (d *pdfDoc) grid(cells []reportCell) {
-	colW := repWidth/2 - 10
-	for i := 0; i < len(cells); i += 2 {
-		row := cells[i:min(i+2, len(cells))]
+	n := 2
+	if d.landscape {
+		n = 4
+	}
+	colW := d.contentW()/float64(n) - 10
+	for i := 0; i < len(cells); i += n {
+		row := cells[i:min(i+n, len(cells))]
 		lines := make([][]string, len(row))
 		maxLines := 1
 		for j, c := range row {
@@ -185,7 +190,7 @@ type reportCol struct {
 func (d *pdfDoc) table(cols []reportCol, rows [][]string) {
 	head := func() {
 		d.ensure(34)
-		d.rect(repLeft, d.y-16, repWidth, 16, colBand)
+		d.rect(repLeft, d.y-16, d.contentW(), 16, colBand)
 		x := repLeft + 8
 		for _, c := range cols {
 			d.textAt(x, d.y-11, strings.ToUpper(c.title), 7, true, colMuted)
@@ -221,7 +226,7 @@ func (d *pdfDoc) table(cols []reportCol, rows [][]string) {
 			x += c.w
 		}
 		d.y -= h
-		d.hline(repLeft, d.y+1, repWidth, colLine)
+		d.hline(repLeft, d.y+1, d.contentW(), colLine)
 	}
 	d.y -= 4
 }
@@ -229,7 +234,7 @@ func (d *pdfDoc) table(cols []reportCol, rows [][]string) {
 // timelineEntry draws one record: date and time on the left; author, kind and text on the right.
 func (d *pdfDoc) timelineEntry(date, clock, author, kind, text string) {
 	textX := repLeft + 78
-	textW := repWidth - 78
+	textW := d.contentW() - 78
 	d.ensure(44)
 	top := d.y
 	d.textAt(repLeft, top-10, date, 9, true, colInk)
@@ -237,15 +242,15 @@ func (d *pdfDoc) timelineEntry(date, clock, author, kind, text string) {
 	d.textAt(textX, top-10, author, 9, true, colInk)
 	if kind != "" {
 		tw := textWidth(kind, 7.5, true) + 12
-		d.rect(repLeft+repWidth-tw, top-14, tw, 14, colBand)
-		d.textAt(repLeft+repWidth-tw+6, top-10.5, kind, 7.5, true, colAccent)
+		d.rect(repLeft+d.contentW()-tw, top-14, tw, 14, colBand)
+		d.textAt(repLeft+d.contentW()-tw+6, top-10.5, kind, 7.5, true, colAccent)
 	}
 	d.y -= 17
 	if strings.TrimSpace(text) != "" {
 		d.block(textX, textW, text, 9.2, false, colInk)
 	}
 	d.y -= 5
-	d.hline(repLeft, d.y, repWidth, colLine)
+	d.hline(repLeft, d.y, d.contentW(), colLine)
 	d.y -= 7
 }
 

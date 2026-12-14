@@ -80,6 +80,7 @@ describe('acceptTransfer connecting state', () => {
 
     expect(store.isConnecting).toBe(false)
     expect(store.isOnCall).toBe(true)
+    store.cleanup() // frees the agent for the next call
   })
 
   it('clears the connecting state when accept fails', async () => {

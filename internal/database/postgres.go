@@ -140,6 +140,8 @@ func GetMigrationModels() []MigrationModel {
 		{"IVRFlow", &models.IVRFlow{}},
 		{"CallTransfer", &models.CallTransfer{}},
 		{"CallPermission", &models.CallPermission{}},
+		{"SIPExtension", &models.SIPExtension{}},
+		{"SIPDevice", &models.SIPDevice{}},
 
 		// CRM de ocorrências
 		{"OccurrenceStage", &models.OccurrenceStage{}},
@@ -156,8 +158,11 @@ func GetMigrationModels() []MigrationModel {
 		{"Occurrence", &models.Occurrence{}},
 		{"OccurrenceEvent", &models.OccurrenceEvent{}},
 		{"OccurrenceCounter", &models.OccurrenceCounter{}},
+		{"CRMPipeline", &models.CRMPipeline{}},
+		{"CRMStage", &models.CRMStage{}},
 		{"SalesOpportunity", &models.SalesOpportunity{}},
 		{"SalesOpportunityEvent", &models.SalesOpportunityEvent{}},
+		{"SalesTaskAlert", &models.SalesTaskAlert{}},
 		{"SalesOpportunityCounter", &models.SalesOpportunityCounter{}},
 		{"OccurrenceProcessMessage", &models.OccurrenceProcessMessage{}},
 		{"OccurrenceDocument", &models.OccurrenceDocument{}},
@@ -320,6 +325,12 @@ func RunMigrationWithProgress(db *gorm.DB, adminCfg *config.DefaultAdminConfig) 
 		return err
 	}
 
+	// CRM default pipeline for every org + stage_id backfill (aborts if any opportunity is left without a stage)
+	if err := EnsureCRMPipelines(silentDB); err != nil {
+		fmt.Printf("\n  \033[31m✗ Failed to set up CRM pipelines\033[0m\n\n")
+		return err
+	}
+
 	// Classify existing sales teams and departments by name, once, when the commercial flag is introduced
 	if err := ApplyCommercialBackfill(silentDB, commercialExisted); err != nil {
 		fmt.Println("Failed to backfill commercial departments")
@@ -344,7 +355,7 @@ func repeatChar(char string, n int) string {
 // getIndexes returns all index creation SQL statements
 func getIndexes() []string {
 	// Both the server migration and CreateIndexes (used by tests) read THIS list.
-	return append(coreIndexes(), knowledge.SchemaSQL...)
+	return append(append(coreIndexes(), crmPipelineSchema()...), knowledge.SchemaSQL...)
 }
 
 func coreIndexes() []string {
@@ -360,6 +371,11 @@ func coreIndexes() []string {
 		`DROP INDEX IF EXISTS idx_occ_stage_org_name`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_occ_stage_org_name_org ON occurrence_stages(organization_id, name) WHERE team_id IS NULL AND deleted_at IS NULL`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_occ_stage_team_name ON occurrence_stages(organization_id, team_id, name) WHERE team_id IS NOT NULL AND deleted_at IS NULL`,
+		// Internal tickets have no customer, so occurrences.contact_id must accept NULL. GORM's AutoMigrate
+		// does NOT drop NOT NULL from a column that already has it, so a database created by the code
+		// before internal tickets would keep the constraint and every internal ticket would fail with a
+		// 500. Idempotent: a no-op on a column that is already nullable.
+		`ALTER TABLE occurrences ALTER COLUMN contact_id DROP NOT NULL`,
 		// Automations: one configuration per scope and event (team, unit, organization).
 		`DROP INDEX IF EXISTS idx_occ_channel_org`,
 		`DROP INDEX IF EXISTS idx_occ_channel_unit`,
@@ -457,7 +473,10 @@ func coreIndexes() []string {
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_team_members_unique ON team_members(team_id, user_id) WHERE deleted_at IS NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id)`,
 		// Custom roles indexes
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_roles_org_name ON custom_roles(organization_id, name)`,
+		// Names are unique among live roles only: deletion is soft, and the boot recreates a preset the admin
+		// deleted under its original name (SeedTeamProfilesForOrg). The old full index aborted that migration.
+		`DROP INDEX IF EXISTS idx_custom_roles_org_name`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_roles_org_name_live ON custom_roles(organization_id, name) WHERE deleted_at IS NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_custom_roles_org_system ON custom_roles(organization_id, is_system)`,
 		`CREATE INDEX IF NOT EXISTS idx_custom_roles_org_default ON custom_roles(organization_id, is_default) WHERE is_default = true`,
 		// GIN index for JSONB tag filtering
@@ -470,6 +489,12 @@ func coreIndexes() []string {
 		`CREATE INDEX IF NOT EXISTS idx_call_logs_org_status ON call_logs(organization_id, status, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_call_logs_contact ON call_logs(contact_id, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_call_logs_wa_call_id ON call_logs(whatsapp_call_id) WHERE whatsapp_call_id != ''`,
+		// Softphone
+		`CREATE INDEX IF NOT EXISTS idx_call_logs_provider_call_id ON call_logs(provider_call_id) WHERE provider_call_id != ''`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_call_logs_client_ref ON call_logs(organization_id, agent_id, client_call_ref)`,
+		`CREATE INDEX IF NOT EXISTS idx_call_logs_sip_live ON call_logs(last_seen_at) WHERE channel = 'sip' AND status IN ('initiating', 'ringing', 'answered')`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_sip_extensions_user ON sip_extensions(organization_id, user_id) WHERE deleted_at IS NULL`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_sip_extensions_account ON sip_extensions(organization_id, username) WHERE deleted_at IS NULL`,
 		// IVR flows
 		`CREATE INDEX IF NOT EXISTS idx_ivr_flows_org_active ON ivr_flows(organization_id, whatsapp_account, is_active)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_ivr_flows_org_call_start ON ivr_flows(organization_id, whatsapp_account) WHERE is_call_start = true AND is_active = true AND deleted_at IS NULL`,

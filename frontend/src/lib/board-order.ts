@@ -14,6 +14,21 @@ export function byOpenedAtDesc(a: Opened, b: Opened): number {
   return Date.parse(b.opened_at) - Date.parse(a.opened_at)
 }
 
+/**
+ * The list API's next-page cursor: opened_at and id of the last deal of a page, exactly as the server sent them
+ * (never the column's last card: a card dragged in from elsewhere is not part of the server's pages).
+ */
+export function cursorAfter(page: Opened[]): string | null {
+  const last = page[page.length - 1]
+  return last ? `${last.opened_at},${last.id}` : null
+}
+
+/** Adds a page to a column, skipping deals it already shows (one dragged in comes back in a later page). */
+export function appendNew<T extends Opened>(list: T[], page: T[]): void {
+  const shown = new Set(list.map(o => o.id))
+  list.push(...page.filter(o => !shown.has(o.id)))
+}
+
 /** Where `item` lands in `list` (ordered newest first), ignoring itself. */
 export function landingIndex(list: Opened[], item: Opened): number {
   const t = Date.parse(item.opened_at)

@@ -30,6 +30,9 @@ func (a *App) SenderNameForBroadcastForTest(msg *models.Message) string {
 	return a.senderNameForBroadcast(msg)
 }
 
+// TaskAlertTickForTest runs the SLA tick's overdue-task pass (silent on the processor's first success).
+func (p *SLAProcessor) TaskAlertTickForTest(now time.Time) (created, pushed int) { return p.raiseTaskAlerts(now) }
+
 // SenderNameForTest exposes senderName to the external handlers_test package.
 func SenderNameForTest(m *models.Message) string {
 	return senderName(m)
@@ -197,7 +200,7 @@ func (a *App) CanDeleteChatMessageForTest(userID, orgID uuid.UUID, msg *models.C
 
 // ReassignAwayTransferForTest exposes reassignAwayTransfer.
 func (a *App) ReassignAwayTransferForTest(t *models.AgentTransfer, awayAgent uuid.UUID, event string) bool {
-	return a.reassignAwayTransfer(t, awayAgent, event)
+	return a.reassignAwayTransfer(t, awayAgent, event, distEventReturnedAwayTimeout)
 }
 
 // SetChatAuditWriterForTest swaps the function that writes the audit entry of a chat

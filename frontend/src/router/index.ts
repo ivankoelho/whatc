@@ -55,10 +55,14 @@ const router = createRouter({
           redirect: (to) => ({ path: '/analytics/whatsapp-usage', query: to.query })
         },
         {
-          path: 'chat/phone',
-          name: 'chat-phone',
+          path: 'phone',
+          name: 'phone',
           component: () => import('@/views/chat/PhoneView.vue'),
-          meta: { permission: 'chat' }
+          meta: { permission: 'sip_calls' }
+        },
+        {
+          path: 'chat/phone', // where it lived before
+          redirect: '/phone'
         },
         {
           // Before chat/:contactId? — otherwise "notes" is read as a contact id.
@@ -202,15 +206,34 @@ const router = createRouter({
           meta: { permission: 'occurrences' }
         },
         {
+          // The Central de Vendas was retired into CRM › Painel and Negócios (consolidation T9). Old links keep
+          // every parameter (store, seller, quick filters, unknown ones); only tab goes, turned into the destination.
+          // A deal link always opens Negócios, which shows the deal whatever its situation.
           path: 'sales/operation',
-          name: 'sales-operation',
-          component: () => import('@/views/sales/SalesOperationView.vue'),
+          redirect: to => {
+            const { tab, ...query } = to.query
+            if (tab === 'dashboard' && !query.opportunity) return { path: '/crm/painel', query }
+            return { path: '/crm/deals', query: tab === 'list' ? { view: 'list', ...query } : query }
+          }
+        },
+        {
+          // CRM › Painel: the managerial indicators of the pipeline (consolidation T4).
+          path: 'crm/painel',
+          name: 'crm-panel',
+          component: () => import('@/views/crm/CrmPanelView.vue'),
           meta: { permission: 'sales_opportunities' }
         },
         {
-          // Merged into the single sales screen; old links/bookmarks land there.
+          // CRM › Negócios: the pipeline board and list (CRM etapa 5).
+          path: 'crm/deals',
+          name: 'crm-deals',
+          component: () => import('@/views/crm/DealsView.vue'),
+          meta: { permission: 'sales_opportunities' }
+        },
+        {
+          // The old sales dashboard: its indicators live in CRM › Painel.
           path: 'sales/dashboard',
-          redirect: '/sales/operation'
+          redirect: to => ({ path: '/crm/painel', query: to.query })
         },
         {
           path: 'analytics/agents',
@@ -363,7 +386,7 @@ const router = createRouter({
           path: 'settings/integrations',
           name: 'settings-integrations',
           component: () => import('@/views/settings/IntegrationsSettingsHubView.vue'),
-          meta: { anyPermission: ['api_keys', 'webhooks', 'custom_actions'] }
+          meta: { anyPermission: ['api_keys', 'webhooks', 'custom_actions', 'sip_extensions'] }
         },
         {
           path: 'settings/api-keys',
@@ -496,8 +519,9 @@ const navigationOrder = [
   { path: '/chat', permission: 'chat' },
   { path: '/team-chat', permission: 'team_chat' },
   { path: '/crm/occurrences', permission: 'occurrences' },
-  { path: '/sales/operation', permission: 'sales_opportunities' },
+  { path: '/crm/deals', permission: 'sales_opportunities' },
   { path: '/knowledge', permission: 'knowledge' },
+  { path: '/phone', permission: 'sip_calls' },
   { path: '/chatbot', permission: 'settings.chatbot', childPaths: [
     { path: '/chatbot', permission: 'settings.chatbot' },
     { path: '/chatbot/keywords', permission: 'chatbot.keywords' },
@@ -530,6 +554,7 @@ const navigationOrder = [
     { path: '/settings/integrations', permission: 'api_keys' },
     { path: '/settings/integrations', permission: 'webhooks' },
     { path: '/settings/integrations', permission: 'custom_actions' },
+    { path: '/settings/integrations', permission: 'sip_extensions' },
     { path: '/settings/occurrences', permission: 'occurrences.stages' },
     { path: '/settings', permission: 'units' },
     { path: '/settings', permission: 'departments' },
