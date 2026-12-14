@@ -140,6 +140,7 @@ func GetMigrationModels() []MigrationModel {
 		{"IVRFlow", &models.IVRFlow{}},
 		{"CallTransfer", &models.CallTransfer{}},
 		{"CallPermission", &models.CallPermission{}},
+		{"SIPExtension", &models.SIPExtension{}},
 
 		// CRM de ocorrências
 		{"OccurrenceStage", &models.OccurrenceStage{}},
@@ -487,6 +488,12 @@ func coreIndexes() []string {
 		`CREATE INDEX IF NOT EXISTS idx_call_logs_org_status ON call_logs(organization_id, status, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_call_logs_contact ON call_logs(contact_id, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_call_logs_wa_call_id ON call_logs(whatsapp_call_id) WHERE whatsapp_call_id != ''`,
+		// Softphone
+		`CREATE INDEX IF NOT EXISTS idx_call_logs_provider_call_id ON call_logs(provider_call_id) WHERE provider_call_id != ''`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_call_logs_client_ref ON call_logs(organization_id, agent_id, client_call_ref)`,
+		`CREATE INDEX IF NOT EXISTS idx_call_logs_sip_live ON call_logs(last_seen_at) WHERE channel = 'sip' AND status IN ('initiating', 'ringing', 'answered')`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_sip_extensions_user ON sip_extensions(organization_id, user_id) WHERE deleted_at IS NULL`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_sip_extensions_account ON sip_extensions(organization_id, domain, username) WHERE deleted_at IS NULL`,
 		// IVR flows
 		`CREATE INDEX IF NOT EXISTS idx_ivr_flows_org_active ON ivr_flows(organization_id, whatsapp_account, is_active)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_ivr_flows_org_call_start ON ivr_flows(organization_id, whatsapp_account) WHERE is_call_start = true AND is_active = true AND deleted_at IS NULL`,

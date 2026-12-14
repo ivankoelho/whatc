@@ -1,6 +1,6 @@
 # Softphone SIP no navegador — design
 
-Data: 2026-10-11 · Status: **revisão 4 (2026-12-13), proposta, aguardando aval** —
+Data: 2026-10-11 · Status: **revisão 4 (2026-12-13), aprovada** —
 provedor definido (VoiceCorp) e transporte trocado de SIP sobre WSS (JsSIP) para
 Verto. Fase 1 condicionada ao relatório da fase 0
 (`docs/superpowers/spikes/verto-phase0/RESULTADOS.md`). Compatibilidade de migrations, permissões e integração
@@ -112,7 +112,7 @@ perder ou manipular eventos.
 | Ler a própria configuração | `GET /api/sip/config` | `sip_calls:read` |
 | Criar registro de chamada recebida | `POST /api/sip/calls` com `direction=incoming` | `sip_calls:read` |
 | Criar registro de chamada de saída (discar para externo) | `POST /api/sip/calls` com `direction=outgoing` | `sip_calls:write` |
-| Atualizar desfecho (atendida, recusada, perdida, encerrada) | `PATCH /api/sip/calls/{id}` | pela direção **persistida** do registro |
+| Atualizar desfecho (atendida, recusada, perdida, encerrada) | `PUT /api/sip/calls/{id}` | pela direção **persistida** do registro |
 | Heartbeat | `POST /api/sip/calls/{id}/heartbeat` | pela direção **persistida** do registro |
 | Gerir ramais | `/api/sip/extensions` | `sip_extensions` |
 
@@ -142,9 +142,9 @@ Estados terminais: `completed`, `rejected`, `missed` e `failed` (exceto
 `failed` com `outcome_reason=client_timeout`, corrigível). Evento tardio sobre
 outro terminal é descartado e logado.
 
-**Autorização pela direção persistida:** no `PATCH` e no heartbeat, a permissão
+**Autorização pela direção persistida:** no `PUT` e no heartbeat, a permissão
 é determinada pela `direction` **já gravada** no registro, nunca pela recebida
-no request. A direção é **imutável** após a criação (o `PATCH` a ignora e um
+no request. A direção é **imutável** após a criação (o `PUT` a ignora e um
 valor divergente responde 422).
 
 **Concorrência:** cada atualização roda em transação com `SELECT … FOR UPDATE`
@@ -249,7 +249,7 @@ Regras:
   `last_seen_at`, permite encerramento normal, segundo episódio de timeout
   corrigível, `corrections` registra cada um; heartbeat concorrente ao reaper
   impede a marcação (revalidação após o lock).
-- Autorização pela direção persistida: `PATCH`/heartbeat com `direction`
+- Autorização pela direção persistida: `PUT`/heartbeat com `direction`
   divergente no request não escala permissão; direção imutável.
 - `client_call_ref` gerado antes de atender/recusar: chamada recusada por
   ocupação já tem referência, e retries não duplicam.

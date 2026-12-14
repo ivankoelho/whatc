@@ -25,7 +25,7 @@ var permissionGroups = []PermissionGroup{
 	{"ai", 60, []string{ResourceChatbotAI, ResourceKnowledge, ResourceAITools}},
 	{"integrations", 70, []string{ResourceXProcessIntegration, ResourceWebhooks, ResourceAPIKeys, ResourceCustomActions}},
 	{"analytics", 80, []string{ResourceAnalytics, ResourceAnalyticsAgents, ResourceWhatsAppUsage}},
-	{"calls", 90, []string{ResourceCallLogs, ResourceIVRFlows, ResourceCallTransfers, ResourceOutgoingCalls}},
+	{"calls", 90, []string{ResourceCallLogs, ResourceIVRFlows, ResourceCallTransfers, ResourceOutgoingCalls, ResourceSIPCalls, ResourceSIPExtensions}},
 }
 
 // permissionActionOrder ranks actions inside a resource: reading first, then
