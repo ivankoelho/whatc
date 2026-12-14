@@ -35,10 +35,11 @@ const mask = s => String(s).replace(/\+?\d{6,}/g, n => '•••' + n.slice(-3)
 const log = (...a) => { $('log').textContent += new Date().toISOString().slice(11, 23) + ' ' + a.map(x => mask(typeof x === 'string' ? x : JSON.stringify(x))).join(' ') + '\n'; $('log').scrollTop = 1e9 }
 let ws, sessid, nextId = 1, pending = new Map(), call = null, keep
 
+// VoiceCorp denies 'echo', but the round trip still keeps the socket alive.
 function rpc(method, params = {}) {
   if (ws?.readyState !== 1) { log('sem conexão:', method); return Promise.reject(new Error('sem conexão')) }
   const id = nextId++
-  log('→', method, params.action || '')
+  if (method !== 'echo') log('→', method, params.action || '')
   ws.send(JSON.stringify({ jsonrpc: '2.0', method, params: { ...params, sessid }, id }))
   return new Promise((ok, fail) => pending.set(id, { ok, fail, method }))
 }
@@ -61,7 +62,7 @@ function connect() {
 async function onMessage(m) {
   if (!m.method) {
     const p = pending.get(m.id); pending.delete(m.id)
-    if (m.error) { log('← ERRO', p?.method || '', m.error.code, m.error.message); p?.fail(new Error(m.error.message)) }
+    if (m.error) { if (p?.method !== 'echo') log('← ERRO', p?.method || '', m.error.code, m.error.message); p?.fail(new Error(m.error.message)) }
     else { if (p?.method !== 'echo') log('← ok', p?.method || '', m.result?.message || ''); p?.ok(m.result) }
     return
   }
