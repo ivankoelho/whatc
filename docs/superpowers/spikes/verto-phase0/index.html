@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Fase 0 — teste Verto (descartável)</title>
+<style>
+body{font:15px system-ui;max-width:760px;margin:24px auto;padding:0 16px;color:#1d2733}
+fieldset{border:1px solid #cdd5de;border-radius:8px;margin:0 0 14px;padding:12px}
+label{display:inline-block;margin:0 10px 8px 0}input{display:block;padding:6px;width:210px}
+button{padding:7px 12px;margin:2px}#log{background:#101820;color:#d7e3ee;padding:12px;height:300px;overflow:auto;white-space:pre-wrap;font:12px monospace}
+#incoming{background:#fff3cd;padding:10px;border-radius:8px}
+</style>
+<h1>Fase 0 — teste Verto</h1>
+<p>Página descartável. A senha fica só na memória da aba e nunca entra no log.</p>
+<fieldset><legend>Ramal</legend>
+<label>Servidor WSS<input id="url" value="wss://voicehubatc.voicecorp.com.br:8082"></label>
+<label>Domínio<input id="domain" value="voicehubatc.voicecorp.com.br"></label>
+<label>Ramal<input id="user" autocomplete="off"></label>
+<label>Senha<input id="pass" type="password" autocomplete="off"></label>
+<label>STUN (vazio = nenhum)<input id="stun" value="stun:stun.l.google.com:19302"></label><br>
+<button id="connect">Conectar</button><button id="disconnect">Desconectar</button> <b id="reg" role="status">offline</b>
+</fieldset>
+<fieldset><legend>Chamada</legend>
+<div id="incoming" hidden>Recebendo de <b id="from"></b> <button id="accept">Atender</button><button id="reject">Recusar</button></div>
+<label>Número ou ramal<input id="dest" inputmode="tel"></label><br>
+<button id="call">Ligar</button><button id="hangup">Desligar</button><button id="mute">Mudo</button>
+<button id="hold">Espera</button><button id="unhold">Retomar</button><button id="transfer">Transferir para o número</button> <b id="state" role="status">ociosa</b>
+<div id="keys" aria-label="Teclado DTMF"></div>
+</fieldset>
+<button id="stats">Medir áudio (codec e pacotes)</button><button id="save">Baixar log</button>
+<pre id="log"></pre><audio id="audio" autoplay></audio>
+<script>
+const $ = id => document.getElementById(id)
+const mask = s => String(s).replace(/\+?\d{6,}/g, n => '•••' + n.slice(-3))
+const log = (...a) => { $('log').textContent += new Date().toISOString().slice(11, 23) + ' ' + a.map(x => mask(typeof x === 'string' ? x : JSON.stringify(x))).join(' ') + '\n'; $('log').scrollTop = 1e9 }
+let ws, sessid, nextId = 1, pending = new Map(), call = null, keep
+
+// VoiceCorp denies 'echo', but the round trip still keeps the socket alive.
+function rpc(method, params = {}) {
+  if (ws?.readyState !== 1) { log('sem conexão:', method); return Promise.reject(new Error('sem conexão')) }
+  const id = nextId++
+  if (method !== 'echo') log('→', method, params.action || '')
+  ws.send(JSON.stringify({ jsonrpc: '2.0', method, params: { ...params, sessid }, id }))
+  return new Promise((ok, fail) => pending.set(id, { ok, fail, method }))
+}
+// Dialog-scoped requests carry the call identity; nothing is sent without a call.
+const dialog = (method, extra = {}, c = call) => c
+  ? rpc(method, { ...extra, dialogParams: { callID: c.id, destination_number: c.dest || '', remote_caller_id_number: c.dest || '', caller_id_name: $('user').value, caller_id_number: $('user').value, useVideo: false, useStereo: false, screenShare: false, login: `${$('user').value}@${$('domain').value}` } })
+  : (log('nenhuma chamada em curso'), Promise.reject(new Error('sem chamada')))
+
+function connect() {
+  if (ws) return
+  sessid = crypto.randomUUID(); $('reg').textContent = 'conectando'
+  const sock = ws = new WebSocket($('url').value)
+  sock.onopen = () => rpc('login', { login: `${$('user').value}@${$('domain').value}`, passwd: $('pass').value, loginParams: {}, userVariables: {} })
+    .then(() => { $('reg').textContent = 'registrado'; log('LOGIN OK'); keep = setInterval(() => rpc('echo', {}).catch(() => {}), 30000) })
+    .catch(() => { $('reg').textContent = 'recusado'; sock.close() })
+  sock.onmessage = e => { let m; try { m = JSON.parse(e.data) } catch { return log('mensagem não JSON ignorada') } onMessage(m).catch(err => log('ERRO', err.message)) }
+  sock.onclose = e => { clearInterval(keep); for (const p of pending.values()) p.fail(new Error('conexão fechada')); pending.clear(); end('conexão fechada'); if ($('reg').textContent !== 'recusado') $('reg').textContent = 'offline'; log('WSS fechado', e.code); ws = null }
+}
+
+async function onMessage(m) {
+  if (!m.method) {
+    const p = pending.get(m.id); pending.delete(m.id)
+    if (m.error) { if (p?.method !== 'echo') log('← ERRO', p?.method || '', m.error.code, m.error.message); p?.fail(new Error(m.error.message)) }
+    else { if (p?.method !== 'echo') log('← ok', p?.method || '', m.result?.message || ''); p?.ok(m.result) }
+    return
+  }
+  const v = m.params || {}
+  const { sdp: _sdp, dialogParams: _dp, callID: _id, ...info } = v
+  log('←', m.method, info)
+  ws.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { method: m.method } }))
+  if (m.method === 'verto.invite') {
+    if (call) return dialog('verto.bye', { cause: 'USER_BUSY', causeCode: 17 }, { id: v.callID })
+    call = { id: v.callID, dest: v.caller_id_number, offer: v.sdp }
+    $('from').textContent = v.caller_id_number || 'desconhecido'; $('incoming').hidden = false; $('state').textContent = 'tocando'
+    return
+  }
+  if (!call || v.callID !== call.id) return
+  if (m.method === 'verto.ringing') $('state').textContent = 'tocando'
+  if (m.method === 'verto.media' || m.method === 'verto.answer') {
+    if (v.sdp && call.pc.signalingState === 'have-local-offer') await call.pc.setRemoteDescription({ type: 'answer', sdp: v.sdp })
+    $('state').textContent = m.method === 'verto.answer' ? 'em andamento' : 'tocando (áudio antecipado)'
+  }
+  if (m.method === 'verto.bye') { if (call.pc) await stats(); end(v.cause) }
+}
+
+async function media(c) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  if (call !== c) { stream.getTracks().forEach(t => t.stop()); throw new Error('chamada encerrada antes do microfone') }
+  c.stream = stream
+  const stun = $('stun').value.trim()
+  const pc = c.pc = new RTCPeerConnection({ iceServers: stun ? [{ urls: stun }] : [] })
+  stream.getTracks().forEach(t => pc.addTrack(t, stream))
+  pc.ontrack = e => { $('audio').srcObject = e.streams[0] || new MediaStream([e.track]) }
+  pc.oniceconnectionstatechange = () => log('ICE', pc.iceConnectionState)
+  return pc
+}
+// Verto has no trickle ICE: the SDP must leave with its candidates inside.
+async function localSdp(pc, desc) {
+  await pc.setLocalDescription(desc)
+  if (pc.iceGatheringState !== 'complete') await new Promise(r => { setTimeout(r, 3000); pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && r()) })
+  log('candidatos', [...pc.localDescription.sdp.matchAll(/ typ (\w+)/g)].map(x => x[1]).join(',') || 'nenhum')
+  return pc.localDescription.sdp
+}
+async function dial() {
+  if (call) return log('já existe chamada em curso')
+  if (ws?.readyState !== 1) return log('conecte o ramal antes')
+  const dest = $('dest').value.replace(/[^\d*#+]/g, ''); if (!dest) return log('informe o número')
+  const c = call = { id: crypto.randomUUID(), dest }; $('state').textContent = 'chamando'
+  log('discando', dest.length + ' dígitos, início ' + dest.slice(0, 2))
+  try { const pc = await media(c); const sdp = await localSdp(pc, await pc.createOffer()); if (call === c) await dialog('verto.invite', { sdp }) }
+  catch (e) { log('ERRO ao ligar:', e.message); if (call === c) end('falha') }
+}
+async function accept() {
+  const c = call; if (!c?.offer) return
+  $('incoming').hidden = true
+  try {
+    const pc = await media(c); await pc.setRemoteDescription({ type: 'offer', sdp: c.offer })
+    const sdp = await localSdp(pc, await pc.createAnswer()); if (call !== c) return
+    await dialog('verto.answer', { sdp }); $('state').textContent = 'em andamento'
+  } catch (e) { log('ERRO ao atender:', e.message); if (call === c) hangup('NORMAL_TEMPORARY_FAILURE', 41) }
+}
+function hangup(cause = 'NORMAL_CLEARING', causeCode = 16) { if (call) { dialog('verto.bye', { cause, causeCode }).catch(() => {}); end(cause) } }
+function end(cause) {
+  if (!call) return
+  call.stream?.getTracks().forEach(t => t.stop()); call.pc?.close(); call = null
+  $('audio').srcObject = null; $('incoming').hidden = true; $('mute').textContent = 'Mudo'; $('state').textContent = 'ociosa'; log('FIM da chamada:', cause || '')
+}
+async function stats() {
+  if (!call?.pc) return log('nenhuma chamada em curso')
+  const r = await call.pc.getStats()
+  for (const s of r.values()) {
+    if (s.type === 'outbound-rtp' || s.type === 'inbound-rtp') log(s.type, r.get(s.codecId)?.mimeType || '?', 'pacotes=' + (s.packetsSent ?? s.packetsReceived))
+    if (s.type === 'transport' && s.selectedCandidatePairId) { const p = r.get(s.selectedCandidatePairId); log('par ICE', r.get(p.localCandidateId)?.candidateType, r.get(p.remoteCandidateId)?.candidateType) }
+  }
+}
+const ignore = p => p.catch(() => {})
+$('connect').onclick = connect
+$('disconnect').onclick = () => { hangup(); ws?.close() }
+$('call').onclick = dial; $('accept').onclick = accept; $('hangup').onclick = () => hangup(); $('reject').onclick = () => hangup('CALL_REJECTED', 21); $('stats').onclick = stats
+$('mute').onclick = () => { const t = call?.stream?.getAudioTracks()[0]; if (t) { t.enabled = !t.enabled; $('mute').textContent = t.enabled ? 'Mudo' : 'Ativar microfone'; log('mudo', !t.enabled) } }
+$('hold').onclick = () => ignore(dialog('verto.modify', { action: 'hold' }))
+$('unhold').onclick = () => ignore(dialog('verto.modify', { action: 'unhold' }))
+$('transfer').onclick = () => { const d = $('dest').value.replace(/[^\d*#+]/g, ''); d ? ignore(dialog('verto.modify', { action: 'transfer', destination: d })) : log('informe o destino') }
+for (const k of '123456789*0#') { const b = document.createElement('button'); b.textContent = k; b.onclick = () => ignore(dialog('verto.info', { dtmf: k })); $('keys').append(b) }
+$('save').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([$('log').textContent])); a.download = 'verto-fase0.log'; a.click(); URL.revokeObjectURL(a.href) }
+</script>
+</html>

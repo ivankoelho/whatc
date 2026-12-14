@@ -74,9 +74,15 @@ export const navigationSections: NavSection[] = [
         permission: 'chat',
         children: [
           { name: 'nav.conversations', path: '/chat', icon: MessageSquare, permission: 'chat' },
-          { name: 'nav.notes', path: '/chat/notes', icon: StickyNote, permission: 'chat' },
-          { name: 'nav.phone', path: '/chat/phone', icon: Phone, permission: 'chat' }
+          { name: 'nav.notes', path: '/chat/notes', icon: StickyNote, permission: 'chat' }
         ]
+      },
+      {
+        name: 'nav.phone',
+        path: '/phone',
+        icon: Phone,
+        color: 'text-green-400 light:text-green-600',
+        permission: 'sip_calls'
       },
       {
         name: 'nav.teamChat',
@@ -197,7 +203,7 @@ export const navigationSections: NavSection[] = [
         path: '/settings',
         icon: Settings,
         permission: 'settings.general',
-        childPermissions: ['settings.general', 'settings.chatbot', 'accounts', 'contacts', 'canned_responses', 'tags', 'teams', 'users', 'roles', 'api_keys', 'webhooks', 'custom_actions', 'occurrences.stages', 'occurrences.categories', 'occurrences.what_happened', 'occurrences.processes', 'occurrences.sla_policies', 'units', 'departments', 'settings.sso', 'audit_logs'],
+        childPermissions: ['settings.general', 'settings.chatbot', 'accounts', 'contacts', 'canned_responses', 'tags', 'teams', 'users', 'roles', 'api_keys', 'webhooks', 'custom_actions', 'occurrences.stages', 'occurrences.categories', 'occurrences.what_happened', 'occurrences.processes', 'occurrences.sla_policies', 'units', 'departments', 'settings.sso', 'audit_logs', 'sip_extensions'],
         groups: [
           {
             label: 'nav.groupOrganization',
@@ -234,7 +240,7 @@ export const navigationSections: NavSection[] = [
           {
             label: 'nav.groupIntegrations',
             items: [
-              { name: 'nav.groupIntegrations', path: '/settings/integrations', icon: Key, childPermissions: ['settings.chatbot', 'api_keys', 'webhooks', 'custom_actions'] }
+              { name: 'nav.groupIntegrations', path: '/settings/integrations', icon: Key, childPermissions: ['settings.chatbot', 'api_keys', 'webhooks', 'custom_actions', 'sip_extensions'] }
             ]
           }
         ]

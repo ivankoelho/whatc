@@ -280,6 +280,11 @@ func runServer(args []string) {
 			lo.Fatal("Team chat permissions backfill failed", "error", err)
 		}
 
+		// Same window: sip_calls and sip_extensions are new resources (softphone).
+		if err := database.BackfillSoftphonePermissions(db, lo); err != nil {
+			lo.Fatal("Softphone permissions backfill failed", "error", err)
+		}
+
 		// Same window: team_chat:join_any is a new action of an existing resource, so
 		// it needs its own guard; only the system admin role gets it.
 		if err := database.BackfillTeamChatJoinAnyPermission(db, lo); err != nil {
@@ -505,6 +510,8 @@ func runServer(args []string) {
 	go app.StartSendIntentReconciler(notifierCtx)
 	// AI agent wait: answers customers once they paused; recovers waits left by a previous run
 	go app.StartAIWaitWorker(notifierCtx)
+	// Softphone calls whose browser went silent
+	go app.RunSIPCallReaper(notifierCtx, time.Minute)
 
 	// Start presence reaper (sweeps every 10s; grace is 60s)
 	presenceCtx, presenceCancel := context.WithCancel(context.Background())
@@ -1384,6 +1391,19 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.POST("/api/calls/permission-request", app.SendCallPermissionRequest)
 	g.GET("/api/calls/permission/{contactId}", app.GetCallPermission)
 	g.GET("/api/calls/ice-servers", app.GetICEServers)
+
+	// Softphone (browser <-> telephony provider; the server only keeps the extensions and the history)
+	g.GET("/api/sip/config", app.GetSIPConfig)
+	g.GET("/api/sip/contacts", app.ListSIPContacts)
+	g.POST("/api/sip/calls", app.CreateSIPCall)
+	g.PUT("/api/sip/calls/{id}", app.UpdateSIPCall)
+	g.POST("/api/sip/calls/{id}/heartbeat", app.HeartbeatSIPCall)
+	g.GET("/api/sip/server", app.GetSIPServer)
+	g.PUT("/api/sip/server", app.UpdateSIPServer)
+	g.GET("/api/sip/extensions", app.ListSIPExtensions)
+	g.POST("/api/sip/extensions", app.CreateSIPExtension)
+	g.PUT("/api/sip/extensions/{id}", app.UpdateSIPExtension)
+	g.DELETE("/api/sip/extensions/{id}", app.DeleteSIPExtension)
 
 	// Catalogs
 	g.GET("/api/catalogs", app.ListCatalogs)

@@ -14,6 +14,11 @@ describe('navigation: CRM group', () => {
     ])
   })
 
+  it('the phone is a module of its own, for whoever may use it', () => {
+    expect(navigationItems.find(i => i.name === 'nav.phone')).toMatchObject({ path: '/phone', permission: 'sip_calls' })
+    expect(navigationItems.flatMap(i => i.children ?? []).some(c => c.name === 'nav.phone')).toBe(false)
+  })
+
   it('Ocorrências is unchanged and outside the CRM group', () => {
     const occ = navigationItems.find(i => i.path === '/crm/occurrences')
     expect(occ).toMatchObject({ name: 'nav.crm', permission: 'occurrences' })

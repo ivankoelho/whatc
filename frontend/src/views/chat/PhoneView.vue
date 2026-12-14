@@ -1,24 +1,25 @@
 <script setup lang="ts">
-// "Telefone" tab next to Conversas: the VoIP dialer's place in the app.
-// ponytail: UI shell only — no SIP connection. The browser softphone (JsSIP,
-// one extension per agent) is blocked on the phase-0 spike, which waits for
-// the provider's name (docs/superpowers/specs/2026-10-11-sip-softphone-*.md);
-// no softphone product code before that report. Until then the call button
-// stays disabled and the page says why; wiring it is phase 1.
+// "Telefone": the dial pad and the colleagues who have an extension.
+// The call itself lives in the softphone store (SoftphonePanel shows it on any page);
+// here the agent only types the number and sees whether the extension is ready.
 import { ref, computed } from 'vue'
+import PhoneContacts from '@/components/calling/PhoneContacts.vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
+import { useSoftphoneStore } from '@/stores/softphone'
 import { Button } from '@/components/ui/button'
 import { Phone, Delete, Settings2, PhoneOff } from 'lucide-vue-next'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
-const isAdmin = computed(() => !!authStore.user?.is_super_admin || authStore.hasPermission('settings.general', 'write'))
+const isAdmin = computed(() => !!authStore.user?.is_super_admin || authStore.hasPermission('sip_extensions', 'write'))
 
-// Not connected until an administrator configures the provider (phase 1).
-const configured = false
+const softphone = useSoftphoneStore()
+const configured = computed(() => softphone.status !== 'none')
+const ready = computed(() => softphone.canDial && softphone.callState === 'idle')
 
 const number = ref('')
+const mobileTab = ref<'keypad' | 'contacts'>('keypad') // side by side from lg up
 const KEYS: { digit: string; letters: string }[] = [
   { digit: '1', letters: '' }, { digit: '2', letters: 'ABC' }, { digit: '3', letters: 'DEF' },
   { digit: '4', letters: 'GHI' }, { digit: '5', letters: 'JKL' }, { digit: '6', letters: 'MNO' },
@@ -41,8 +42,22 @@ function onInput(e: Event) {
 </script>
 
 <template>
-  <div class="flex h-full items-start justify-center overflow-y-auto bg-muted/40 px-4 py-10">
-    <div class="w-full max-w-sm">
+  <div class="flex h-full items-start justify-center gap-8 overflow-y-auto bg-muted/40 px-4 py-4 max-lg:flex-col max-lg:items-center max-lg:justify-start max-lg:gap-4 lg:py-10">
+    <div v-if="configured" class="flex w-full max-w-sm shrink-0 rounded-full bg-muted p-1 lg:hidden" role="group" :aria-label="t('nav.phone')">
+      <button
+        v-for="tab in (['keypad', 'contacts'] as const)"
+        :key="tab"
+        type="button"
+        class="h-10 flex-1 rounded-full text-sm font-medium transition"
+        :class="mobileTab === tab ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'"
+        :aria-pressed="mobileTab === tab"
+        @click="mobileTab = tab"
+      >
+        {{ t(`phone.${tab}Tab`) }}
+      </button>
+    </div>
+
+    <div class="w-full max-w-sm shrink-0" :class="{ 'max-lg:hidden': configured && mobileTab !== 'keypad' }">
       <!-- Status: honest about what works today -->
       <div
         v-if="!configured"
@@ -59,17 +74,28 @@ function onInput(e: Event) {
         </div>
       </div>
 
-      <div class="rounded-3xl bg-card p-6 shadow-lg ring-1 ring-black/5 dark:ring-white/10">
+      <p
+        v-else
+        class="mb-4 flex items-center justify-center gap-2 text-sm text-muted-foreground"
+        role="status"
+        data-testid="softphone-status"
+      >
+        <span class="h-2 w-2 rounded-full" :class="softphone.status === 'registered' ? 'bg-emerald-500' : 'bg-amber-500'" aria-hidden="true" />
+        {{ t(`phone.status.${softphone.status}`) }}
+      </p>
+
+      <div class="rounded-3xl bg-card p-6 shadow-lg max-lg:p-4 ring-1 ring-black/5 dark:ring-white/10">
         <label class="sr-only" for="dialer-number">{{ t('phone.numberLabel') }}</label>
-        <div class="flex items-center gap-2 border-b pb-4">
+        <div class="flex items-center gap-2 border-b pb-4 max-lg:pb-2">
           <input
             id="dialer-number"
             :value="number"
             inputmode="tel"
             autocomplete="off"
             :placeholder="t('phone.numberPlaceholder')"
-            class="h-12 min-w-0 flex-1 bg-transparent text-center text-[26px] font-semibold tracking-wider text-foreground placeholder:text-base placeholder:font-normal placeholder:tracking-normal placeholder:text-muted-foreground focus:outline-none"
+            class="h-12 min-w-0 flex-1 bg-transparent text-center text-[26px] [@media(max-height:700px)]:max-lg:h-10 font-semibold tracking-wider text-foreground placeholder:text-base placeholder:font-normal placeholder:tracking-normal placeholder:text-muted-foreground focus:outline-none"
             @input="onInput"
+            @keydown.enter="ready && softphone.dial(number)"
           >
           <button
             type="button"
@@ -82,12 +108,12 @@ function onInput(e: Event) {
           </button>
         </div>
 
-        <div class="mt-5 grid grid-cols-3 gap-3" role="group" :aria-label="t('phone.keypad')">
+        <div class="mx-auto mt-5 grid max-w-[18rem] grid-cols-3 justify-items-center gap-3 max-lg:mt-4 max-lg:gap-2" role="group" :aria-label="t('phone.keypad')">
           <button
             v-for="k in KEYS"
             :key="k.digit"
             type="button"
-            class="flex aspect-square flex-col items-center justify-center rounded-full bg-muted/70 transition hover:bg-muted active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            class="flex h-[76px] w-[76px] flex-col max-lg:h-16 max-lg:w-16 [@media(max-height:700px)]:max-lg:h-12 items-center justify-center rounded-full bg-muted/70 transition hover:bg-muted active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             :aria-label="k.digit"
             @click="press(k.digit)"
           >
@@ -96,18 +122,21 @@ function onInput(e: Event) {
           </button>
         </div>
 
-        <div class="mt-6 flex justify-center">
+        <div class="mt-6 flex justify-center max-lg:mt-4">
           <Button
             size="lg"
-            class="h-16 w-16 rounded-full bg-emerald-600 p-0 text-white hover:bg-emerald-700"
-            :disabled="!configured || !number"
+            class="h-16 w-16 rounded-full bg-emerald-600 max-lg:h-14 max-lg:w-14 p-0 text-white hover:bg-emerald-700"
+            :disabled="!ready || !number"
             :aria-label="t('phone.call')"
             :title="configured ? t('phone.call') : t('phone.notConfiguredTitle')"
+            @click="softphone.dial(number)"
           >
             <Phone class="h-6 w-6" aria-hidden="true" />
           </Button>
         </div>
       </div>
     </div>
+
+    <PhoneContacts v-if="configured" class="w-full max-w-sm" :class="{ 'max-lg:hidden': mobileTab !== 'contacts' }" :ready="ready" />
   </div>
 </template>

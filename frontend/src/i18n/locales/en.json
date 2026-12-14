@@ -4614,6 +4614,10 @@
     "disconnectedByClient": "Client",
     "disconnectedByAgent": "Agent",
     "disconnectedBySystem": "System",
+    "channelPhone": "Phone",
+    "filterByChannel": "Filter by channel",
+    "allChannels": "All channels",
+    "unknownOutcome": "Unknown outcome",
     "hold": "Hold",
     "resume": "Resume",
     "onHold": "On Hold",
@@ -5272,6 +5276,14 @@
         "label": "Call transfers",
         "description": "Calls forwarded between agents."
       },
+      "sip_calls": {
+        "label": "Phone",
+        "description": "Phone calls in the browser."
+      },
+      "sip_extensions": {
+        "label": "Phone extensions",
+        "description": "Registration of the agents' extensions."
+      },
       "outgoing_calls": {
         "label": "Outgoing calls",
         "description": "Calls started by agents."
@@ -5794,6 +5806,26 @@
         "label": "Manage call transfers",
         "description": "Accept and handle transferred calls."
       },
+      "sip_calls_read": {
+        "label": "Use the phone and receive calls",
+        "description": "Connect your own extension and answer phone calls."
+      },
+      "sip_calls_write": {
+        "label": "Make phone calls",
+        "description": "Dial phone numbers."
+      },
+      "sip_extensions_read": {
+        "label": "View extensions",
+        "description": "See the registered extensions, without passwords."
+      },
+      "sip_extensions_write": {
+        "label": "Create and edit extensions",
+        "description": "Register extensions and change passwords."
+      },
+      "sip_extensions_delete": {
+        "label": "Delete extensions",
+        "description": "Remove extensions from agents."
+      },
       "outgoing_calls_read": {
         "label": "View outgoing calls",
         "description": "Look up the progress of started calls."
@@ -5945,14 +5977,92 @@
     "priceRequired": "Fill in the country, category, price, currency and start date."
   },
   "phone": {
+    "keypadTab": "Dial pad",
+    "contactsTab": "Colleagues",
+    "myUnit": "My unit",
+    "allUnits": "Everyone",
+    "searchContacts": "Search by name or extension",
+    "contactsEmpty": "No colleague has an extension",
+    "contactsEmptyUnit": "No colleague in your unit has an extension. See Everyone.",
+    "contactsNoUnit": "Your user has no unit yet.",
+    "contactsFailed": "The colleagues could not be loaded",
+    "callContact": "Call {name}",
+    "online": "In the system now",
+    "offline": "Not in the system",
     "notConfiguredTitle": "Phone not set up yet",
-    "notConfiguredAgent": "The VoIP dialer turns on once an administrator connects the telephony provider.",
-    "notConfiguredAdmin": "Connect the VoIP (SIP) telephony provider to enable calls. The integration lands once the provider validation is done.",
-    "configPath": "Settings → Integrations → Telephony (VoIP)",
+    "notConfiguredAgent": "Ask an administrator to register your extension.",
+    "notConfiguredAdmin": "Set up the telephony server and register the extension on each user.",
+    "configPath": "Settings → Integrations → Telephony",
     "numberLabel": "Phone number",
     "numberPlaceholder": "Enter a number",
     "backspace": "Delete last digit",
     "keypad": "Dial pad",
-    "call": "Call"
+    "call": "Call",
+    "status": {
+      "connecting": "Connecting the extension…",
+      "registered": "Extension connected",
+      "refused": "The provider refused the extension: check the number and password with an administrator",
+      "reconnecting": "No connection to the provider, trying again…",
+      "offline": "Extension disconnected",
+      "other_tab": "Extension active in another tab",
+      "unsupported": "This browser cannot use the phone. Update it or use Chrome or Edge"
+    },
+    "state": {
+      "dialing": "Dialing…",
+      "ringing": "Ringing…",
+      "incoming": "Incoming call",
+      "connecting": "Connecting…",
+      "active": "On a call"
+    },
+    "panelTitle": "Phone call",
+    "unknownNumber": "Unknown number",
+    "answer": "Answer",
+    "reject": "Decline",
+    "callByPhone": "Call by phone",
+    "busyOtherCall": "You are already on another call. End it before starting this one.",
+    "providerEnded": "The provider ended the call",
+    "callFailed": "The call could not be completed",
+    "noMicrophone": "Allow the microphone in the browser to use the phone",
+    "audioBlocked": "The browser blocked the call audio. Click the page and call again"
+  },
+  "sipExtensions": {
+    "tab": "Telephony",
+    "title": "Telephony",
+    "subtitle": "Server and extensions for phone calls in the browser",
+    "serverTitle": "Server",
+    "serverDesc": "Set up once for the whole company. The telephony provider gives you these details.",
+    "wssUrl": "Address (WSS)",
+    "domain": "Domain",
+    "serverSaved": "Server saved",
+    "serverFailed": "The server could not be saved",
+    "eraseWarning": "Changing the server erases the extension passwords for security. They must be typed again on each user.",
+    "passwordsErased": "Type the extension password of each user again.",
+    "cardTitle": "Extensions",
+    "cardDesc": "An extension is registered on its user, when creating or editing. Limit destinations and spending in the provider panel.",
+    "openUsers": "Open users",
+    "openTelephony": "Set up telephony",
+    "user": "User",
+    "extension": "Extension",
+    "extensionOptional": "Extension (optional)",
+    "password": "Extension secret",
+    "passwordKeep": "Keep the current one",
+    "enabled": "Extension enabled",
+    "status": "Status",
+    "noPassword": "Secret missing",
+    "empty": "No extensions yet",
+    "emptyDesc": "Open a user and fill in their extension.",
+    "userCardTitle": "Phone extension",
+    "userHint": "To make and receive calls in the browser.",
+    "serverMissing": "Set up the telephony server before registering extensions.",
+    "passwordPending": "The server changed. Type the extension secret again to bring the phone back.",
+    "save": "Save extension",
+    "remove": "Remove extension",
+    "removed": "Extension removed",
+    "fillBoth": "Fill in the extension and its secret",
+    "saved": "Extension saved. The user needs to reload the page.",
+    "saveFailed": "The extension could not be saved",
+    "saveFailedUserCreated": "User created, but the extension was not saved. Open the user to try again.",
+    "deleteFailed": "The extension could not be removed",
+    "loadFailed": "The extension could not be loaded"
   }
 }

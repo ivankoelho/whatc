@@ -55,10 +55,14 @@ const router = createRouter({
           redirect: (to) => ({ path: '/analytics/whatsapp-usage', query: to.query })
         },
         {
-          path: 'chat/phone',
-          name: 'chat-phone',
+          path: 'phone',
+          name: 'phone',
           component: () => import('@/views/chat/PhoneView.vue'),
-          meta: { permission: 'chat' }
+          meta: { permission: 'sip_calls' }
+        },
+        {
+          path: 'chat/phone', // where it lived before
+          redirect: '/phone'
         },
         {
           // Before chat/:contactId? — otherwise "notes" is read as a contact id.
@@ -382,7 +386,7 @@ const router = createRouter({
           path: 'settings/integrations',
           name: 'settings-integrations',
           component: () => import('@/views/settings/IntegrationsSettingsHubView.vue'),
-          meta: { anyPermission: ['api_keys', 'webhooks', 'custom_actions'] }
+          meta: { anyPermission: ['api_keys', 'webhooks', 'custom_actions', 'sip_extensions'] }
         },
         {
           path: 'settings/api-keys',
@@ -517,6 +521,7 @@ const navigationOrder = [
   { path: '/crm/occurrences', permission: 'occurrences' },
   { path: '/crm/deals', permission: 'sales_opportunities' },
   { path: '/knowledge', permission: 'knowledge' },
+  { path: '/phone', permission: 'sip_calls' },
   { path: '/chatbot', permission: 'settings.chatbot', childPaths: [
     { path: '/chatbot', permission: 'settings.chatbot' },
     { path: '/chatbot/keywords', permission: 'chatbot.keywords' },
@@ -549,6 +554,7 @@ const navigationOrder = [
     { path: '/settings/integrations', permission: 'api_keys' },
     { path: '/settings/integrations', permission: 'webhooks' },
     { path: '/settings/integrations', permission: 'custom_actions' },
+    { path: '/settings/integrations', permission: 'sip_extensions' },
     { path: '/settings/occurrences', permission: 'occurrences.stages' },
     { path: '/settings', permission: 'units' },
     { path: '/settings', permission: 'departments' },

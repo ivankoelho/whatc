@@ -8,7 +8,7 @@ import { useRolesStore } from '@/stores/roles'
 import { toast } from 'vue-sonner'
 import { getErrorMessage } from '@/lib/api-utils'
 import { selectableOptions } from '@/lib/placement-options'
-import { unitsService, departmentsService, type Unit, type Department } from '@/services/api'
+import { unitsService, departmentsService, softphoneService, type Unit, type Department, type SipExtension } from '@/services/api'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import DetailPageLayout from '@/components/shared/DetailPageLayout.vue'
 import MetadataPanel from '@/components/shared/MetadataPanel.vue'
@@ -178,6 +178,63 @@ async function save() {
   }
 }
 
+// --- phone extension -------------------------------------------------------------------------
+// Its own card and button: it has its own permission and works for members of other organizations too.
+const canSeeSip = computed(() => authStore.hasPermission('sip_extensions', 'read'))
+const canWriteSip = computed(() => authStore.hasPermission('sip_extensions', 'write'))
+const sipServerReady = ref(false)
+const extension = ref<SipExtension | null>(null)
+const sipForm = ref({ username: '', password: '', enabled: true })
+const sipLoaded = ref(false)
+const sipSaving = ref(false)
+const sipPasswordRequired = computed(() => !extension.value?.has_password || extension.value.username !== sipForm.value.username.trim())
+
+async function loadExtension() {
+  if (!canSeeSip.value) return
+  try {
+    const [server, list] = await Promise.all([softphoneService.getServer(), softphoneService.listExtensions()])
+    sipServerReady.value = !!server.data.data.wss_url
+    extension.value = list.data.data.extensions.find(e => e.user_id === userId.value) ?? null
+    sipForm.value = { username: extension.value?.username ?? '', password: '', enabled: extension.value?.enabled ?? true }
+    sipLoaded.value = true
+  } catch (e) {
+    toast.error(getErrorMessage(e, t('sipExtensions.loadFailed')))
+  }
+}
+
+async function saveExtension() {
+  const data = { ...sipForm.value, username: sipForm.value.username.trim(), user_id: userId.value }
+  if (!data.username || (sipPasswordRequired.value && !data.password)) {
+    toast.error(t('sipExtensions.fillBoth'))
+    return
+  }
+  sipSaving.value = true
+  try {
+    if (extension.value) await softphoneService.updateExtension(extension.value.id, data)
+    else await softphoneService.createExtension(data)
+    toast.success(t('sipExtensions.saved'))
+    await loadExtension()
+  } catch (e) {
+    toast.error(getErrorMessage(e, t('sipExtensions.saveFailed')))
+  } finally {
+    sipSaving.value = false
+  }
+}
+
+async function removeExtension() {
+  if (!extension.value) return
+  sipSaving.value = true
+  try {
+    await softphoneService.deleteExtension(extension.value.id)
+    toast.success(t('sipExtensions.removed'))
+    await loadExtension()
+  } catch (e) {
+    toast.error(getErrorMessage(e, t('sipExtensions.deleteFailed')))
+  } finally {
+    sipSaving.value = false
+  }
+}
+
 async function deleteUser() {
   if (!user.value) return
   try {
@@ -204,7 +261,7 @@ async function fetchPlacementOptions() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadUser(), rolesStore.fetchRoles(), fetchPlacementOptions()])
+  await Promise.all([loadUser(), rolesStore.fetchRoles(), fetchPlacementOptions(), loadExtension()])
 })
 </script>
 
@@ -341,6 +398,40 @@ onMounted(async () => {
               :disabled="!canWrite || (isSelf && user?.is_super_admin)"
             />
           </div>
+        </CardContent>
+      </Card>
+
+      <!-- Phone extension -->
+      <Card v-if="sipLoaded" data-testid="user-extension">
+        <CardHeader class="pb-3">
+          <CardTitle class="text-sm font-medium">{{ $t('sipExtensions.userCardTitle') }}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p v-if="!sipServerReady" class="text-sm text-muted-foreground">
+            {{ $t('sipExtensions.serverMissing') }}
+            <RouterLink to="/settings/integrations?tab=phone" class="text-primary hover:underline">{{ $t('sipExtensions.openTelephony') }}</RouterLink>
+          </p>
+          <form v-else class="space-y-4" @submit.prevent="saveExtension">
+            <p v-if="extension && !extension.has_password" class="text-sm text-amber-600" role="status">{{ $t('sipExtensions.passwordPending') }}</p>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div class="space-y-1.5">
+                <Label for="ext-username" class="text-xs">{{ $t('sipExtensions.extension') }}</Label>
+                <Input id="ext-username" v-model="sipForm.username" autocomplete="off" maxlength="100" :disabled="!canWriteSip" />
+              </div>
+              <div class="space-y-1.5">
+                <Label for="ext-password" class="text-xs">{{ $t('sipExtensions.password') }}</Label>
+                <Input id="ext-password" v-model="sipForm.password" type="password" autocomplete="new-password" maxlength="200" :placeholder="sipPasswordRequired ? '' : $t('sipExtensions.passwordKeep')" :disabled="!canWriteSip" />
+              </div>
+            </div>
+            <div class="flex items-center justify-between">
+              <Label for="ext-enabled" class="text-xs font-normal">{{ $t('sipExtensions.enabled') }}</Label>
+              <Switch id="ext-enabled" :checked="sipForm.enabled" :disabled="!canWriteSip" @update:checked="sipForm.enabled = $event" />
+            </div>
+            <div v-if="canWriteSip" class="flex justify-end gap-2">
+              <Button v-if="extension && authStore.hasPermission('sip_extensions', 'delete')" type="button" variant="outline" size="sm" :disabled="sipSaving" @click="removeExtension">{{ $t('sipExtensions.remove') }}</Button>
+              <Button type="submit" size="sm" :disabled="sipSaving" data-testid="extension-save">{{ $t('sipExtensions.save') }}</Button>
+            </div>
+          </form>
         </CardContent>
       </Card>
 

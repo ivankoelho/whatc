@@ -7,6 +7,7 @@ import { ref, computed, onMounted } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
+import { useSoftphoneStore } from '@/stores/softphone'
 import { Button } from '@/components/ui/button'
 import { useMobileDrawerA11y } from '@/composables/useMobileDrawerA11y'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -25,6 +26,7 @@ import UserMenu from './UserMenu.vue'
 import HeaderTools from './HeaderTools.vue'
 import HeaderClock from './HeaderClock.vue'
 import ActiveCallPanel from '@/components/calling/ActiveCallPanel.vue'
+import SoftphonePanel from '@/components/calling/SoftphonePanel.vue'
 import MobileTabBar from './MobileTabBar.vue'
 import { ScrollToTop } from '@/components/shared'
 import { navigationSections, type NavSection, type NavItem } from './navigation'
@@ -115,7 +117,10 @@ const navSections = computed(() => {
 
 // Phone shell: bottom tab bar = the first 4 permitted modules; the rest lives in the drawer ("More").
 // An open conversation is its own screen, so the bar (and top bar) step aside.
-const mobileTabs = computed(() => navSections.value.flatMap(s => s.items).slice(0, 4))
+// The phone takes one of those places only for who has an extension.
+const softphone = useSoftphoneStore()
+const mobileTabs = computed(() => navSections.value.flatMap(s => s.items)
+  .filter(i => i.path !== '/phone' || softphone.status !== 'none').slice(0, 4))
 const isImmersive = computed(() => route.name === 'chat-conversation' && !!route.params.contactId)
 
 const toggleSidebar = () => {
@@ -319,6 +324,7 @@ const handleLogout = async () => {
         </Transition>
       </RouterView>
       <ActiveCallPanel />
+      <SoftphonePanel />
       <ScrollToTop />
     </main>
 
