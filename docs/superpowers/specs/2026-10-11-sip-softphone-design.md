@@ -57,8 +57,11 @@ atendente tem seu próprio ramal. As chamadas aparecem no mesmo histórico
 ### Ramais
 
 Tabela `sip_extensions`: `organization_id`, `user_id` (único por organização),
-`wss_url`, `domain`, `username`, `password`,
-`display_name`, `enabled`.
+`username`, `password`, `enabled`. O ramal é cadastrado no próprio usuário (na
+criação ou na edição). Servidor (`wss_url`, `domain`) é único por organização,
+em `organizations.settings`, e fica em Configurações → Integrações → Telefonia.
+Trocar o servidor apaga as senhas gravadas, para que não sejam enviadas a outro
+endereço sem serem digitadas de novo.
 
 - Senha criptografada em repouso, reaproveitando o mecanismo de criptografia de
   chaves de IA existente (`internal/database/ai_key_encryption.go`).

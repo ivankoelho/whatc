@@ -1610,14 +1610,17 @@ export interface SipExtension {
   id: string
   user_id: string
   user_name: string
-  wss_url: string
-  domain: string
   username: string
-  display_name: string
+  has_password: boolean
   enabled: boolean
 }
 
-export type SipExtensionInput = Omit<SipExtension, 'id' | 'user_name'> & { password: string }
+export interface SipServer {
+  wss_url: string
+  domain: string
+}
+
+export type SipExtensionInput = Pick<SipExtension, 'user_id' | 'username' | 'enabled'> & { password: string }
 
 export interface SipConfig {
   configured: boolean
@@ -1641,6 +1644,8 @@ export const softphoneService = {
     api.post<ApiEnvelope<{ id: string }>>('/sip/calls', data),
   updateCall: (id: string, data: SipCallEvent) => api.put(`/sip/calls/${id}`, data),
   heartbeat: (id: string) => api.post(`/sip/calls/${id}/heartbeat`, {}),
+  getServer: () => api.get<ApiEnvelope<SipServer>>('/sip/server'),
+  saveServer: (data: SipServer) => api.put<ApiEnvelope<SipServer & { passwords_erased: number }>>('/sip/server', data),
   listExtensions: () => api.get<ApiEnvelope<{ extensions: SipExtension[] }>>('/sip/extensions'),
   createExtension: (data: SipExtensionInput) => api.post<ApiEnvelope<SipExtension>>('/sip/extensions', data),
   updateExtension: (id: string, data: SipExtensionInput) => api.put<ApiEnvelope<SipExtension>>(`/sip/extensions/${id}`, data),

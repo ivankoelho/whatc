@@ -53,16 +53,14 @@ const (
 	CallOutcomeBusy          = "busy"           // refused automatically: the agent was on another call
 )
 
-// SIPExtension is the phone extension of one agent at the telephony provider.
+// SIPExtension is the phone extension of one agent. The server it connects to is the
+// organization's (Organization.Settings, see GetSIPServer).
 type SIPExtension struct {
 	BaseModel
 	OrganizationID uuid.UUID `gorm:"type:uuid;not null;index" json:"organization_id"`
 	UserID         uuid.UUID `gorm:"type:uuid;not null" json:"user_id"`
-	WSSURL         string    `gorm:"column:wss_url;size:255;not null" json:"wss_url"`
-	Domain         string    `gorm:"size:255;not null" json:"domain"`
 	Username       string    `gorm:"size:100;not null" json:"username"`
-	Password       string    `gorm:"type:text;not null" json:"-"` // encrypted at rest
-	DisplayName    string    `gorm:"size:100" json:"display_name"`
+	Password       string    `gorm:"type:text;not null" json:"-"` // encrypted at rest; empty after the server changed
 	Enabled        bool      `gorm:"not null" json:"enabled"`
 
 	User *User `gorm:"foreignKey:UserID" json:"-"`

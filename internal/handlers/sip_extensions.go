@@ -10,6 +10,8 @@ import (
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -18,24 +20,102 @@ var (
 )
 
 type sipExtensionRequest struct {
-	UserID      uuid.UUID `json:"user_id"`
-	WSSURL      string    `json:"wss_url"`
-	Domain      string    `json:"domain"`
-	Username    string    `json:"username"`
-	Password    string    `json:"password"` // write-only; empty on update keeps the stored one
-	DisplayName string    `json:"display_name"`
-	Enabled     bool      `json:"enabled"`
+	UserID   uuid.UUID `json:"user_id"`
+	Username string    `json:"username"`
+	Password string    `json:"password"` // write-only; empty on update keeps the stored one
+	Enabled  bool      `json:"enabled"`
+}
+
+// sipServer is the telephony server of the organization, shared by every extension.
+type sipServer struct {
+	WSSURL string `json:"wss_url"`
+	Domain string `json:"domain"`
+}
+
+func sipServerOf(org *models.Organization) sipServer {
+	wss, _ := org.Settings["sip_wss_url"].(string)
+	domain, _ := org.Settings["sip_domain"].(string)
+	return sipServer{WSSURL: wss, Domain: domain}
+}
+
+func (a *App) loadSIPServer(orgID uuid.UUID) (sipServer, error) {
+	var org models.Organization
+	err := a.DB.Select("id", "settings").First(&org, "id = ?", orgID).Error
+	return sipServerOf(&org), err
+}
+
+// GetSIPServer returns the organization's telephony server (empty when not set up).
+func (a *App) GetSIPServer(r *fastglue.Request) error {
+	orgID, _, err := a.requireAuth(r, models.ResourceSIPExtensions, models.ActionRead)
+	if err != nil {
+		return nil
+	}
+	server, err := a.loadSIPServer(orgID)
+	if err != nil {
+		a.Log.Error("Failed to load the telephony server", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to load the telephony server", nil, "")
+	}
+	return r.SendEnvelope(server)
+}
+
+// UpdateSIPServer sets the organization's telephony server. Browsers send the extension
+// password to it, so changing an existing server erases the stored passwords: otherwise an
+// administrator who does not know them could collect them all by pointing to another address.
+func (a *App) UpdateSIPServer(r *fastglue.Request) error {
+	orgID, userID, err := a.requireAuth(r, models.ResourceSIPExtensions, models.ActionWrite)
+	if err != nil {
+		return nil
+	}
+	var req sipServer
+	if err := a.decodeRequest(r, &req); err != nil {
+		return nil
+	}
+	req.WSSURL, req.Domain = strings.TrimSpace(req.WSSURL), strings.TrimSpace(req.Domain)
+	u, err := url.Parse(req.WSSURL)
+	if err != nil || u.Scheme != "wss" || u.Hostname() == "" || u.User != nil || len(req.WSSURL) > 255 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "wss_url must be a wss:// address", nil, "")
+	}
+	if !sipDomainRe.MatchString(req.Domain) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid domain", nil, "")
+	}
+
+	var before sipServer
+	var erased int64
+	err = a.DB.Transaction(func(tx *gorm.DB) error {
+		var org models.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "settings").First(&org, "id = ?", orgID).Error; err != nil {
+			return err
+		}
+		before = sipServerOf(&org)
+		if before == req {
+			return nil
+		}
+		if err := tx.Exec(`UPDATE organizations SET settings = COALESCE(settings, '{}'::jsonb)
+			|| jsonb_build_object('sip_wss_url', ?::text, 'sip_domain', ?::text) WHERE id = ?`, req.WSSURL, req.Domain, orgID).Error; err != nil {
+			return err
+		}
+		res := tx.Model(&models.SIPExtension{}).Where("organization_id = ? AND password <> ''", orgID).Update("password", "")
+		erased = res.RowsAffected
+		return res.Error
+	})
+	if err != nil {
+		a.Log.Error("Failed to save the telephony server", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to save the telephony server", nil, "")
+	}
+	a.logAudit(orgID, userID, "sip_server", orgID, models.AuditActionUpdated, before, req)
+	return r.SendEnvelope(map[string]any{"wss_url": req.WSSURL, "domain": req.Domain, "passwords_erased": erased})
 }
 
 // sipExtensionResponse is what the administration API returns. The password is
 // never part of it, not even masked.
 type sipExtensionResponse struct {
 	models.SIPExtension
-	UserName string `json:"user_name"`
+	UserName    string `json:"user_name"`
+	HasPassword bool   `json:"has_password"`
 }
 
 func sipExtensionDTO(e models.SIPExtension) sipExtensionResponse {
-	out := sipExtensionResponse{SIPExtension: e}
+	out := sipExtensionResponse{SIPExtension: e, HasPassword: e.Password != ""}
 	if e.User != nil {
 		out.UserName = e.User.FullName
 	}
@@ -44,22 +124,14 @@ func sipExtensionDTO(e models.SIPExtension) sipExtensionResponse {
 
 // normalize trims and validates the request; it returns an error message or "".
 func (q *sipExtensionRequest) normalize() string {
-	q.WSSURL, q.Domain = strings.TrimSpace(q.WSSURL), strings.TrimSpace(q.Domain)
-	q.Username, q.DisplayName = strings.TrimSpace(q.Username), strings.TrimSpace(q.DisplayName)
-	u, err := url.Parse(q.WSSURL)
+	q.Username = strings.TrimSpace(q.Username)
 	switch {
 	case q.UserID == uuid.Nil:
 		return "user_id is required"
-	case err != nil || u.Scheme != "wss" || u.Hostname() == "" || u.User != nil || len(q.WSSURL) > 255:
-		return "wss_url must be a wss:// address"
-	case !sipDomainRe.MatchString(q.Domain):
-		return "Invalid domain"
 	case !sipUsernameRe.MatchString(q.Username):
 		return "Invalid username"
 	case len(q.Password) > 200:
 		return "Password is too long"
-	case len([]rune(q.DisplayName)) > 100:
-		return "display_name is too long"
 	}
 	return ""
 }
@@ -119,12 +191,17 @@ func (a *App) saveSIPExtension(r *fastglue.Request, orgID, actorID uuid.UUID, cu
 	if current == nil && req.Password == "" {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "password is required", nil, "")
 	}
-	// The stored password goes to the browser of whoever owns the extension and to the
-	// address in wss_url. Changing either without typing it again would let an
-	// administrator who does not know the password redirect it to themselves.
-	if current != nil && req.Password == "" &&
-		(current.UserID != req.UserID || current.WSSURL != req.WSSURL || current.Domain != req.Domain || current.Username != req.Username) {
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "password is required when the user, server, domain or extension changes", nil, "")
+	// The stored password goes to the browser of whoever owns the extension. Moving it
+	// without typing it again would let an administrator who does not know it read it.
+	if current != nil && req.Password == "" && (current.UserID != req.UserID || current.Username != req.Username) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "password is required when the user or the extension changes", nil, "")
+	}
+	server, err := a.loadSIPServer(orgID)
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to save extension", nil, "")
+	}
+	if server.WSSURL == "" {
+		return r.SendErrorEnvelope(fasthttp.StatusConflict, "Set up the telephony server first", nil, "SIPServerMissing")
 	}
 
 	var member int64
@@ -142,8 +219,7 @@ func (a *App) saveSIPExtension(r *fastglue.Request, orgID, actorID uuid.UUID, cu
 		ext = *current
 		before = *current
 	}
-	ext.UserID, ext.WSSURL, ext.Domain = req.UserID, req.WSSURL, req.Domain
-	ext.Username, ext.DisplayName, ext.Enabled = req.Username, req.DisplayName, req.Enabled
+	ext.UserID, ext.Username, ext.Enabled = req.UserID, req.Username, req.Enabled
 	if req.Password != "" {
 		if a.Config.App.EncryptionKey == "" {
 			a.Log.Error("Refusing to store softphone password: app.encryption_key is not configured")
@@ -217,7 +293,12 @@ func (a *App) GetSIPConfig(r *fastglue.Request) error {
 		a.Log.Error("Failed to load softphone extension", "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to load the extension", nil, "")
 	}
-	if ext == nil {
+	server, err := a.loadSIPServer(orgID)
+	if err != nil {
+		a.Log.Error("Failed to load the telephony server", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to load the extension", nil, "")
+	}
+	if ext == nil || ext.Password == "" || server.WSSURL == "" {
 		return r.SendEnvelope(map[string]any{"configured": false})
 	}
 	password, err := crypto.Decrypt(ext.Password, a.Config.App.EncryptionKey)
@@ -227,18 +308,18 @@ func (a *App) GetSIPConfig(r *fastglue.Request) error {
 	}
 	return r.SendEnvelope(map[string]any{
 		"configured":   true,
-		"wss_url":      ext.WSSURL,
-		"domain":       ext.Domain,
+		"wss_url":      server.WSSURL,
+		"domain":       server.Domain,
 		"username":     ext.Username,
 		"password":     password,
-		"display_name": ext.DisplayName,
+		"display_name": ext.User.FullName,
 	})
 }
 
 // enabledSIPExtension returns the user's enabled extension, or nil when there is none.
 func (a *App) enabledSIPExtension(orgID, userID uuid.UUID) (*models.SIPExtension, error) {
 	var rows []models.SIPExtension
-	err := a.DB.Where("organization_id = ? AND user_id = ? AND enabled", orgID, userID).Limit(1).Find(&rows).Error
+	err := a.DB.Joins("User").Where("sip_extensions.organization_id = ? AND sip_extensions.user_id = ? AND sip_extensions.enabled", orgID, userID).Limit(1).Find(&rows).Error
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}

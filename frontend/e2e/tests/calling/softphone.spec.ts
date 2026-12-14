@@ -89,25 +89,50 @@ test.describe.serial('Softphone', () => {
     if (userId) await api.deleteUser(userId)
   })
 
-  test('the administrator registers the extension and never sees the password again', async ({ page }) => {
+  test('the administrator sets up the server once and the extension on the user', async ({ page }) => {
     await loginAsAdmin(page)
     await page.goto('/settings/integrations?tab=phone', { waitUntil: 'domcontentloaded' })
-    await page.getByTestId('extension-add').click()
-    await page.locator('#ext-user').click()
-    await page.getByRole('option', { name }).click()
+    await expect(page.locator('#sip-wss')).toBeEnabled()
+    await page.locator('#sip-wss').fill('wss://pbx.e2e.test:8082')
+    await page.locator('#sip-domain').fill('pbx.e2e.test')
+    // Already set up when this runs again on the same database.
+    if (await page.getByTestId('sip-server-save').isEnabled()) {
+      await page.getByTestId('sip-server-save').click()
+      await expect(page.getByText('Server saved')).toBeVisible()
+    }
+
+    await page.goto(`/settings/users/${userId}`, { waitUntil: 'domcontentloaded' })
     await page.locator('#ext-username').fill(extension)
     await page.locator('#ext-password').fill(password)
-    await page.locator('#ext-wss').fill('wss://pbx.e2e.test:8082')
-    await page.locator('#ext-domain').fill('pbx.e2e.test')
     const saved = page.waitForResponse(r => r.url().includes('/api/sip/extensions') && r.request().method() === 'POST')
-    await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
+    await page.getByTestId('extension-save').click()
     const body = await (await saved).text()
     expect(body).toContain(extension)
     expect(body).not.toContain(password)
-    const row = page.getByRole('row', { name: new RegExp(name) })
-    await expect(row).toBeVisible()
-    await row.getByRole('button', { name: 'Edit extension' }).click()
     await expect(page.locator('#ext-password')).toHaveValue('')
+    await page.goto('/settings/integrations?tab=phone', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('row', { name: new RegExp(`${name}.*${extension}.*Active`) })).toBeVisible()
+  })
+
+  test('a user can be created with an extension', async ({ page }) => {
+    await loginAsAdmin(page)
+    await page.goto('/settings/users', { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: 'Add User', exact: false }).first().click()
+    await page.locator('#full_name').fill(`${name} New`)
+    await page.locator('#email').fill(generateUniqueEmail('e2e-phone-new'))
+    await page.locator('#password').fill('Password123!')
+    await page.getByRole('dialog').getByRole('combobox').click()
+    await page.getByRole('option', { name: /^agent/i }).click()
+    await page.locator('#sip_username').fill(`${extension}1`)
+    await page.locator('#sip_password').fill(password)
+    const response = page.waitForResponse(r => r.url().includes('/api/sip/extensions') && r.request().method() === 'POST')
+    await page.getByRole('dialog').getByRole('button', { name: /create/i }).click()
+    const { data } = await (await response).json()
+    expect(data).toMatchObject({ username: `${extension}1`, has_password: true })
+    const api = new ApiHelper(page.request)
+    await api.loginAsAdmin()
+    await api.del(`/api/sip/extensions/${data.id}`)
+    await api.deleteUser(data.user_id)
   })
 
   test('the agent dials, talks and hangs up; the call is in the history', async ({ page }) => {

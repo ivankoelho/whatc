@@ -19,6 +19,7 @@ import { toast } from 'vue-sonner'
 import { Plus, Pencil, Trash2, UserMinus, User as UserIcon, Shield, ShieldCheck, UserCog, Users, Link, UserPlus, Loader2 } from 'lucide-vue-next'
 import { useCrudState } from '@/composables/useCrudState'
 import { getErrorMessage } from '@/lib/api-utils'
+import { softphoneService } from '@/services/api'
 import { formatDate } from '@/lib/utils'
 import { ROLE_BADGE_VARIANTS } from '@/lib/constants'
 import { useSearchPagination } from '@/composables/useSearchPagination'
@@ -37,9 +38,11 @@ interface UserFormData {
   role_id: string
   is_active: boolean
   is_super_admin: boolean
+  sip_username: string
+  sip_password: string
 }
 
-const defaultFormData: UserFormData = { email: '', password: '', full_name: '', role_id: '', is_active: true, is_super_admin: false }
+const defaultFormData: UserFormData = { email: '', password: '', full_name: '', role_id: '', is_active: true, is_super_admin: false, sip_username: '', sip_password: '' }
 
 const {
   isLoading, isSubmitting, isDialogOpen, deleteDialogOpen, itemToDelete: userToDelete,
@@ -87,6 +90,13 @@ const getDefaultRoleId = () => rolesStore.roles.find(r => r.name === 'agent' && 
 
 function openCreateDialog() { formData.value.role_id = getDefaultRoleId(); baseOpenCreateDialog() }
 
+// The phone extension is offered once the telephony server is set up.
+const sipReady = ref(false)
+onMounted(async () => {
+  if (!authStore.hasPermission('sip_extensions', 'write')) return
+  try { sipReady.value = !!(await softphoneService.getServer()).data.data.wss_url } catch { /* the field just stays hidden */ }
+})
+
 watch(() => organizationsStore.selectedOrgId, () => { fetchUsers(); rolesStore.fetchRoles() })
 onMounted(() => { fetchUsers(); rolesStore.fetchRoles() })
 
@@ -115,10 +125,12 @@ async function createUser() {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.value.email.trim())) { toast.error(t('validation.email')); return }
   if (!formData.value.password.trim()) { toast.error(t('users.passwordRequired')); return }
   if (!formData.value.role_id) { toast.error(t('users.selectRoleRequired')); return }
+  const sip = { username: formData.value.sip_username.trim(), password: formData.value.sip_password }
+  if (!sip.username !== !sip.password) { toast.error(t('sipExtensions.fillBoth')); return }
 
   isSubmitting.value = true
   try {
-    await usersStore.createUser({
+    const created = await usersStore.createUser({
       email: formData.value.email,
       password: formData.value.password,
       full_name: formData.value.full_name,
@@ -127,6 +139,11 @@ async function createUser() {
     })
     toast.success(t('common.createdSuccess', { resource: t('resources.User') }))
     closeDialog()
+    if (sip.username) {
+      // The user exists by now: a refused extension is fixed on the user's page, not by creating again.
+      try { await softphoneService.createExtension({ user_id: created.id, ...sip, enabled: true }) }
+      catch (e) { toast.error(t('sipExtensions.saveFailedUserCreated'), { description: getErrorMessage(e, '') }) }
+    }
     await fetchUsers()
   } catch (e) { toast.error(getErrorMessage(e, t('common.failedSave', { resource: t('resources.user') }))) }
   finally { isSubmitting.value = false }
@@ -343,6 +360,13 @@ async function copyInviteLink() {
               </SelectItem>
             </SelectContent>
           </Select>
+        </div>
+        <div v-if="sipReady" class="space-y-2 border-t pt-4">
+          <div class="grid grid-cols-2 gap-3">
+            <div class="space-y-2"><Label for="sip_username">{{ $t('sipExtensions.extensionOptional') }}</Label><Input id="sip_username" v-model="formData.sip_username" autocomplete="off" maxlength="100" /></div>
+            <div class="space-y-2"><Label for="sip_password">{{ $t('sipExtensions.password') }}</Label><Input id="sip_password" v-model="formData.sip_password" type="password" autocomplete="new-password" maxlength="200" /></div>
+          </div>
+          <p class="text-xs text-muted-foreground">{{ $t('sipExtensions.userHint') }}</p>
         </div>
         <div v-if="isSuperAdmin" class="flex items-center justify-between border-t pt-4"><div><Label for="is_super_admin" class="font-normal cursor-pointer">{{ $t('users.superAdminLabel') }}</Label><p class="text-xs text-muted-foreground">{{ $t('users.superAdminDesc') }}</p></div><Switch id="is_super_admin" :checked="formData.is_super_admin" @update:checked="formData.is_super_admin = $event" /></div>
       </div>

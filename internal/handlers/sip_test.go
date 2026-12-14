@@ -32,7 +32,7 @@ func (e *sipEnv) user(perms ...string) *models.User {
 func (e *sipEnv) extension(u *models.User) {
 	e.t.Helper()
 	require.NoError(e.t, e.app.DB.Create(&models.SIPExtension{
-		OrganizationID: e.org.ID, UserID: u.ID, WSSURL: "wss://pbx.example.com:8082", Domain: "pbx.example.com",
+		OrganizationID: e.org.ID, UserID: u.ID,
 		Username: "r" + uuid.NewString()[:8], Password: "x", Enabled: true,
 	}).Error)
 }
@@ -315,8 +315,7 @@ func TestSIPExtension_PasswordIsWriteOnlyAndOwnersOnly(t *testing.T) {
 	admin := e.user("sip_extensions:read", "sip_extensions:write", "sip_extensions:delete")
 	owner := e.user("sip_calls:read")
 	body := map[string]any{
-		"user_id": owner.ID, "wss_url": "wss://pbx.example.com:8082", "domain": "pbx.example.com",
-		"username": "1001", "password": "s3nha-Secreta", "enabled": true,
+		"user_id": owner.ID, "username": "1001", "password": "s3nha-Secreta", "enabled": true,
 	}
 	raw := func(h func(*fastglue.Request) error, u *models.User, id string, b any) (int, string, *fastglue.Request) {
 		req := testutil.NewJSONRequest(t, b)
@@ -326,6 +325,11 @@ func TestSIPExtension_PasswordIsWriteOnlyAndOwnersOnly(t *testing.T) {
 		return testutil.GetResponseStatusCode(req), string(testutil.GetResponseBody(req)), req
 	}
 
+	code, _, _ := raw(e.app.CreateSIPExtension, admin, "", body)
+	require.Equal(t, 409, code, "the server comes first")
+	server := map[string]any{"wss_url": "wss://pbx.example.com:8082", "domain": "pbx.example.com"}
+	code, _, _ = raw(e.app.UpdateSIPServer, admin, "", server)
+	require.Equal(t, 200, code)
 	code, created, _ := raw(e.app.CreateSIPExtension, admin, "", body)
 	require.Equal(t, 200, code, created)
 	var ext models.SIPExtension
@@ -341,6 +345,8 @@ func TestSIPExtension_PasswordIsWriteOnlyAndOwnersOnly(t *testing.T) {
 	code, config, req := raw(e.app.GetSIPConfig, owner, "", nil)
 	assert.Equal(t, 200, code)
 	assert.Contains(t, config, "s3nha-Secreta")
+	assert.Contains(t, config, "wss://pbx.example.com:8082")
+	assert.Contains(t, config, owner.FullName)
 	assert.Equal(t, "no-store", string(req.RequestCtx.Response.Header.Peek("Cache-Control")))
 	_, mine, _ := raw(e.app.GetSIPConfig, e.user("sip_calls:read"), "", nil)
 	assert.Contains(t, mine, `"configured":false`)
@@ -349,10 +355,9 @@ func TestSIPExtension_PasswordIsWriteOnlyAndOwnersOnly(t *testing.T) {
 
 	// Without the password, only what cannot redirect it may change.
 	delete(body, "password")
-	body["display_name"] = "Balcão"
 	code, _, _ = raw(e.app.UpdateSIPExtension, admin, ext.ID.String(), body)
 	assert.Equal(t, 200, code)
-	for k, v := range map[string]any{"wss_url": "wss://evil.example", "user_id": admin.ID, "domain": "evil.example", "username": "9"} {
+	for k, v := range map[string]any{"user_id": admin.ID, "username": "9"} {
 		b := map[string]any{}
 		for bk, bv := range body {
 			b[bk] = bv
@@ -364,7 +369,24 @@ func TestSIPExtension_PasswordIsWriteOnlyAndOwnersOnly(t *testing.T) {
 	_, config, _ = raw(e.app.GetSIPConfig, owner, "", nil)
 	assert.Contains(t, config, "s3nha-Secreta", "the stored password survived")
 
+	// Saving the same server keeps the passwords; pointing to another one erases them.
+	code, _, _ = raw(e.app.UpdateSIPServer, admin, "", server)
+	assert.Equal(t, 200, code)
+	_, config, _ = raw(e.app.GetSIPConfig, owner, "", nil)
+	assert.Contains(t, config, "s3nha-Secreta")
+	server["wss_url"] = "wss://evil.example"
+	_, out, _ := raw(e.app.UpdateSIPServer, admin, "", server)
+	assert.Contains(t, out, `"passwords_erased":1`)
+	_, config, _ = raw(e.app.GetSIPConfig, owner, "", nil)
+	assert.Contains(t, config, `"configured":false`)
+	_, listed, _ = raw(e.app.ListSIPExtensions, admin, "", nil)
+	assert.Contains(t, listed, `"has_password":false`)
+
 	body["password"] = "outra"
+	code, _, _ = raw(e.app.UpdateSIPExtension, admin, ext.ID.String(), body)
+	assert.Equal(t, 200, code)
+	_, config, _ = raw(e.app.GetSIPConfig, owner, "", nil)
+	assert.Contains(t, config, "outra")
 	code, _, _ = raw(e.app.CreateSIPExtension, admin, "", body)
 	assert.Equal(t, 409, code, "one extension per user")
 
@@ -392,16 +414,30 @@ func TestSIPExtension_Validation(t *testing.T) {
 	e := newSIPEnv(t)
 	admin := e.user("sip_extensions:write")
 	outsider := testutil.CreateTestUser(t, e.app.DB, testutil.CreateTestOrganization(t, e.app.DB).ID)
-	for k, v := range map[string]any{
-		"wss_url": "ws://pbx.example.com", "domain": "a b", "username": "1001@x", "password": "", "user_id": outsider.ID,
-	} {
-		body := map[string]any{"user_id": admin.ID, "wss_url": "wss://pbx.example.com", "domain": "pbx.example.com", "username": "1", "password": "p", "enabled": true}
+	for k, v := range map[string]any{"wss_url": "ws://pbx.example.com", "domain": "a b"} {
+		body := map[string]any{"wss_url": "wss://pbx.example.com", "domain": "pbx.example.com"}
+		body[k] = v
+		code, _ := e.call(e.app.UpdateSIPServer, admin, "", body)
+		assert.Equal(t, 400, code, k)
+	}
+	code, _ := e.call(e.app.UpdateSIPServer, e.agent, "", map[string]any{"wss_url": "wss://x.example", "domain": "x.example"})
+	assert.Equal(t, 403, code)
+	// Other settings of the organization survive.
+	require.NoError(t, e.app.DB.Model(e.org).Update("settings", models.JSONB{"timezone": "America/Bahia"}).Error)
+	code, _ = e.call(e.app.UpdateSIPServer, admin, "", map[string]any{"wss_url": "wss://pbx.example.com", "domain": "pbx.example.com"})
+	assert.Equal(t, 200, code)
+	var org models.Organization
+	require.NoError(t, e.app.DB.First(&org, "id = ?", e.org.ID).Error)
+	assert.Equal(t, "America/Bahia", org.Settings["timezone"])
+
+	for k, v := range map[string]any{"username": "1001@x", "password": "", "user_id": outsider.ID} {
+		body := map[string]any{"user_id": admin.ID, "username": "1", "password": "p", "enabled": true}
 		body[k] = v
 		code, _ := e.call(e.app.CreateSIPExtension, admin, "", body)
 		assert.Equal(t, 400, code, k)
 	}
 	e.app.Config.App.EncryptionKey = ""
-	code, _ := e.call(e.app.CreateSIPExtension, admin, "", map[string]any{
-		"user_id": admin.ID, "wss_url": "wss://pbx.example.com", "domain": "pbx.example.com", "username": "1", "password": "p", "enabled": true})
+	code, _ = e.call(e.app.CreateSIPExtension, admin, "", map[string]any{
+		"user_id": admin.ID, "username": "1", "password": "p", "enabled": true})
 	assert.Equal(t, 422, code, "never stored in plain text")
 }

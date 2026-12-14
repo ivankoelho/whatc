@@ -1397,6 +1397,8 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.POST("/api/sip/calls", app.CreateSIPCall)
 	g.PUT("/api/sip/calls/{id}", app.UpdateSIPCall)
 	g.POST("/api/sip/calls/{id}/heartbeat", app.HeartbeatSIPCall)
+	g.GET("/api/sip/server", app.GetSIPServer)
+	g.PUT("/api/sip/server", app.UpdateSIPServer)
 	g.GET("/api/sip/extensions", app.ListSIPExtensions)
 	g.POST("/api/sip/extensions", app.CreateSIPExtension)
 	g.PUT("/api/sip/extensions/{id}", app.UpdateSIPExtension)
