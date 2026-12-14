@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prova do app Android</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 0 auto; padding: 1rem; color: #18181b; background: #f4f4f5 }
+  section { background: #fff; border-radius: 12px; padding: 1rem; margin: 1rem 0 }
+  h1 { font-size: 1.3rem } h2 { font-size: 1rem; margin: 0 0 .5rem }
+  button, select { font: inherit; min-height: 44px; padding: 0 1rem; border-radius: 8px; border: 1px solid #a1a1aa; background: #fff }
+  button.ok { background: #047857; color: #fff; border: 0 } button.no { background: #b91c1c; color: #fff; border: 0 }
+  button:disabled { opacity: .5 } [hidden] { display: none !important }
+  .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center }
+  table { width: 100%; border-collapse: collapse; font-size: .85rem } td, th { text-align: left; padding: .3rem; border-bottom: 1px solid #e4e4e7 }
+  #error { color: #b91c1c }
+</style>
+<h1>Prova do app Android</h1>
+<p>Esta página faz o papel do celular. Ela não se conecta à central e não recebe a senha: quem segura o ramal é o programa no servidor.</p>
+
+<section>
+  <h2>1. Servidor</h2>
+  <div class="row">
+    <label>Ramal <select id="ext"></select></label>
+    <button id="connect" class="ok">Conectar</button>
+    <button id="disconnect">Desconectar</button>
+  </div>
+  <p>Ramal: <b id="status">desconectado</b></p>
+</section>
+
+<section>
+  <h2>2. Celular</h2>
+  <label class="row">Demora para acordar
+    <select id="delay"><option value="0">nenhuma</option><option value="3000">3 segundos</option><option value="6000">6 segundos</option></select>
+  </label>
+  <p id="phone" role="status">Aguardando ligação</p>
+  <div class="row">
+    <button id="answer" class="ok" hidden>Atender</button>
+    <button id="hangup" class="no" hidden>Recusar</button>
+  </div>
+  <div id="verdict" hidden>
+    <p>Como ficou a voz nessa ligação?</p>
+    <div class="row"><button data-v="both">Os dois se ouviram</button><button data-v="in">Só eu ouvi</button><button data-v="out">Só me ouviram</button><button data-v="none">Ninguém ouviu</button></div>
+  </div>
+  <p id="error" role="alert"></p>
+  <audio id="audio" autoplay></audio>
+</section>
+
+<section>
+  <h2>Resultados</h2>
+  <table><thead><tr><th>#</th><th>Conectou em</th><th>Pacotes recebidos / enviados</th><th>Fim</th><th>Voz</th></tr></thead><tbody id="rows"></tbody></table>
+</section>
+
+<script>
+const $ = id => document.getElementById(id)
+const post = async (path, body = {}) => {
+  const r = await fetch(path, { method: 'POST', body: JSON.stringify(body) })
+  if (!r.ok) throw new Error(await r.text())
+}
+const fail = e => { $('error').textContent = e.message }
+const STATUS = { offline: 'desconectado', registered: 'conectado à central' }
+const DEVICE = crypto.randomUUID()
+let call = null, n = 0
+
+fetch('/extensions').then(async (r) => {
+  if (!r.ok) throw new Error(await r.text())
+  for (const x of await r.json()) $('ext').add(new Option(x))
+}).catch(fail)
+
+$('connect').onclick = () => { $('error').textContent = ''; post('/connect', { username: $('ext').value }).catch(fail) }
+$('disconnect').onclick = () => post('/disconnect').catch(fail)
+
+const es = new EventSource('/events')
+es.addEventListener('status', (e) => {
+  const s = JSON.parse(e.data).status
+  $('status').textContent = STATUS[s] || s
+  $('connect').disabled = s === 'registered'
+})
+es.addEventListener('incoming', (e) => {
+  const c = call = { ...JSON.parse(e.data), state: 'waking' }
+  c.delay = +$('delay').value
+  $('phone').textContent = 'Aviso recebido, celular acordando'
+  setTimeout(() => {
+    if (call !== c) return
+    c.state = 'ringing'
+    $('phone').textContent = `Tocando: ${c.name || c.number}`
+    $('answer').hidden = $('hangup').hidden = false
+    $('hangup').textContent = 'Recusar'
+  }, c.delay)
+})
+es.addEventListener('answered', (e) => {
+  const { id, device } = JSON.parse(e.data)
+  if (call?.id === id && device !== DEVICE) finish('ANSWERED_ELSEWHERE')
+})
+es.addEventListener('ended', (e) => {
+  const { id, cause } = JSON.parse(e.data)
+  if (call?.id === id) finish(cause)
+})
+
+$('answer').onclick = async () => {
+  const c = call
+  const t0 = performance.now()
+  $('answer').hidden = true
+  $('hangup').textContent = 'Desligar'
+  $('phone').textContent = 'Atendendo'
+  try {
+    const [offer, stream] = await Promise.all([
+      fetch('/offer?id=' + encodeURIComponent(c.id)).then(async (r) => { if (!r.ok) throw new Error(await r.text()); return r.json() }),
+      navigator.mediaDevices.getUserMedia({ audio: true }),
+    ])
+    c.stream = stream
+    const pc = c.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
+    stream.getTracks().forEach(t => pc.addTrack(t, stream))
+    pc.ontrack = (e) => { $('audio').srcObject = e.streams[0] || new MediaStream([e.track]) }
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected' && !c.connectedMs) {
+        c.connectedMs = Math.round(performance.now() - t0)
+        $('phone').textContent = 'Em ligação'
+      }
+      if (pc.connectionState === 'failed') { fail(new Error('A voz não conectou (ICE falhou)')); post('/hangup', { ID: c.id, Device: DEVICE }).catch(fail) }
+    }
+    c.timer = setInterval(async () => {
+      for (const s of (await pc.getStats()).values()) {
+        if (s.type === 'inbound-rtp') c.received = s.packetsReceived
+        if (s.type === 'outbound-rtp') c.sent = s.packetsSent
+      }
+    }, 500)
+    await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp })
+    const ready = new Promise((ok) => {
+      setTimeout(ok, 1000)
+      pc.onicecandidate = (e) => { if (!e.candidate || e.candidate.type === 'srflx') ok() }
+    })
+    await pc.setLocalDescription(await pc.createAnswer())
+    await ready
+    if (call !== c) throw new Error('A ligação terminou antes de ser atendida')
+    await post('/answer', { ID: c.id, Device: DEVICE, SDP: pc.localDescription.sdp })
+  } catch (e) {
+    if (call !== c) { c.pc?.close(); c.stream?.getTracks().forEach(t => t.stop()); return }
+    fail(e)
+    c.error = e.message
+    c.pc?.close()
+    c.stream?.getTracks().forEach(t => t.stop())
+    post('/hangup', { ID: c.id, Device: DEVICE }).catch(fail)
+  }
+}
+$('hangup').onclick = () => post('/hangup', { ID: call.id, Device: DEVICE }).catch(fail)
+
+function finish(cause) {
+  const c = call
+  call = null
+  clearInterval(c.timer)
+  c.pc?.close()
+  c.stream?.getTracks().forEach(t => t.stop())
+  $('answer').hidden = $('hangup').hidden = true
+  $('phone').textContent = 'Aguardando ligação'
+  const row = $('rows').insertRow()
+  for (const v of [++n, c.connectedMs ? c.connectedMs + ' ms' : '-', `${c.received || 0} / ${c.sent || 0}`, cause, '-']) row.insertCell().textContent = v
+  // No number and no name: only what the test needs.
+  const report = { delay: c.delay, connected_ms: c.connectedMs ?? null, received: c.received || 0, sent: c.sent || 0, cause, error: c.error }
+  if (!c.connectedMs) { post('/report', report).catch(fail); return }
+  $('verdict').hidden = false
+  for (const b of document.querySelectorAll('[data-v]')) b.onclick = () => {
+    $('verdict').hidden = true
+    row.cells[4].textContent = b.textContent
+    post('/report', { ...report, voice: b.dataset.v }).catch(fail)
+  }
+}
+</script>
+</html>

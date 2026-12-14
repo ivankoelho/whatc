@@ -42,7 +42,7 @@ celular ◀────────── voz (WebRTC) ────────�
   registro por chamada (já implementado).
 - O servidor nunca atende nem recusa sozinho. Sem resposta do celular, a central decide o fim.
 - Só o dono do ramal pode ler a oferta ou responder; a primeira resposta vale, as outras
-  recebem 409.
+  recebem 409. Depois de atendida, só o aparelho que atendeu pode desligar.
 - Saída da conta, usuário inativo, ramal desligado ou aparelho removido: o push para e a
   sessão do servidor cai.
 - A senha do ramal não chega ao celular: ligações feitas pelo app também passam pela sessão
