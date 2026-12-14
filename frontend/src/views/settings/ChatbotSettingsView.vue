@@ -94,6 +94,7 @@ const chatbotSettings = ref({
   sign_with_agent_name: false,
   away_reassign_enabled: false,
   away_reassign_after_mins: 10,
+  offline_release_enabled: true,
   offline_release_after_mins: 1
 })
 
@@ -192,6 +193,7 @@ onMounted(async () => {
         sign_with_agent_name: chatbotData.settings.sign_with_agent_name === true,
         away_reassign_enabled: chatbotData.settings.away_reassign_enabled === true,
         away_reassign_after_mins: chatbotData.settings.away_reassign_after_mins || 10,
+        offline_release_enabled: chatbotData.settings.offline_release_enabled !== false,
         offline_release_after_mins: chatbotData.settings.offline_release_after_mins || 1
       }
 
@@ -267,6 +269,7 @@ async function saveAgentSettings() {
       away_reassign_enabled: chatbotSettings.value.away_reassign_enabled,
       // An empty or out-of-range field would be rejected by the server: keep it in 1..1440.
       away_reassign_after_mins: Math.min(1440, Math.max(1, Math.round(Number(chatbotSettings.value.away_reassign_after_mins)) || 10)),
+      offline_release_enabled: chatbotSettings.value.offline_release_enabled,
       offline_release_after_mins: Math.min(1440, Math.max(1, Math.round(Number(chatbotSettings.value.offline_release_after_mins)) || 1))
     })
     toast.success(t('chatbotSettings.agentSettingsSaved'))
@@ -349,7 +352,7 @@ function removeEscalationUser(userId: string) {
   <div class="flex flex-col h-full bg-[#0a0a0b] light:bg-gray-50">
     <PageHeader :title="$t('chatbotSettings.title')" :subtitle="$t('chatbotSettings.subtitle')" :icon="Bot" icon-gradient="bg-gradient-to-br from-purple-500 to-pink-600 shadow-purple-500/20" />
     <ScrollArea class="flex-1">
-      <div class="p-6 space-y-4 max-w-4xl mx-auto">
+      <div class="p-6 max-md:p-3 space-y-4 max-w-4xl mx-auto">
         <Tabs default-value="messages" class="w-full">
           <TabsList class="grid w-full grid-cols-4 mb-6">
             <TabsTrigger value="messages">
@@ -536,7 +539,18 @@ function removeEscalationUser(userId: string) {
 
                 <Separator />
 
-                <div class="flex items-center justify-between gap-4 py-2">
+                <div class="flex items-center justify-between py-2">
+                  <div>
+                    <p class="font-medium">{{ $t('chatbotSettings.offlineReleaseEnabled') }}</p>
+                    <p class="text-sm text-muted-foreground">{{ $t('chatbotSettings.offlineReleaseEnabledDesc') }}</p>
+                  </div>
+                  <Switch
+                    :checked="chatbotSettings.offline_release_enabled"
+                    @update:checked="chatbotSettings.offline_release_enabled = $event"
+                  />
+                </div>
+
+                <div v-if="chatbotSettings.offline_release_enabled" class="flex items-center justify-between gap-4 py-2 pl-4">
                   <div>
                     <p class="font-medium">{{ $t('chatbotSettings.offlineRelease') }}</p>
                     <p class="text-sm text-muted-foreground">{{ $t('chatbotSettings.offlineReleaseDesc') }}</p>

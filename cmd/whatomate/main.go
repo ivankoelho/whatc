@@ -20,6 +20,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/frontend"
 	"github.com/shridarpatil/whatomate/internal/handlers"
 	"github.com/shridarpatil/whatomate/internal/middleware"
+	"github.com/shridarpatil/whatomate/internal/push"
 	"github.com/shridarpatil/whatomate/internal/queue"
 	"github.com/shridarpatil/whatomate/internal/storage"
 	"github.com/shridarpatil/whatomate/internal/tts"
@@ -257,6 +258,11 @@ func runServer(args []string) {
 			lo.Fatal("AI tools permissions backfill failed", "error", err)
 		}
 
+		// Same window: crm.stages / crm.pipelines are new resources (CRM pipeline, etapa 2).
+		if err := database.BackfillCRMStagePermissions(db, lo); err != nil {
+			lo.Fatal("CRM stage permissions backfill failed", "error", err)
+		}
+
 		// Same window: whatsapp_usage is a new resource; admin reads and writes, manager reads.
 		if err := database.BackfillWhatsAppUsagePermissions(db, lo); err != nil {
 			lo.Fatal("WhatsApp usage permissions backfill failed", "error", err)
@@ -273,6 +279,11 @@ func runServer(args []string) {
 		// agent roles get it, custom roles never do (see teamChatGrants).
 		if err := database.BackfillTeamChatPermissions(db, lo); err != nil {
 			lo.Fatal("Team chat permissions backfill failed", "error", err)
+		}
+
+		// Same window: sip_calls and sip_extensions are new resources (softphone).
+		if err := database.BackfillSoftphonePermissions(db, lo); err != nil {
+			lo.Fatal("Softphone permissions backfill failed", "error", err)
 		}
 
 		// Same window: team_chat:join_any is a new action of an existing resource, so
@@ -382,6 +393,16 @@ func runServer(args []string) {
 	// Telephony plays audio only after a clean verdict (checked from memory, never during a call).
 	calling.SetAudioGate(app.AudioGate())
 	app.AudioGate().Refresh()
+
+	// Push to the Android app. A wrong file is a configuration mistake, not a reason to stay down.
+	if file := cfg.Push.FCMCredentialsFile; file != "" {
+		if fcm, err := push.NewFCM(file); err != nil {
+			lo.Error("Push is NOT configured: phones will not ring", "error", err)
+		} else {
+			app.SIPGateway = handlers.NewSIPGateway(app, fcm, nil)
+			lo.Info("Softphone gateway configured")
+		}
+	}
 
 	// Antimalware engine (clamd on the private network). Without an address nothing can be cleared, so
 	// every scan-gated file stays closed: say so loudly instead of failing quietly.
@@ -500,6 +521,17 @@ func runServer(args []string) {
 	go app.StartSendIntentReconciler(notifierCtx)
 	// AI agent wait: answers customers once they paused; recovers waits left by a previous run
 	go app.StartAIWaitWorker(notifierCtx)
+	// Softphone calls whose browser went silent
+	go app.RunSIPCallReaper(notifierCtx, time.Minute)
+
+	// Android app: holds the extensions of who has it, to ring phones with the app closed
+	sipGatewayDone := make(chan struct{})
+	go func() {
+		defer close(sipGatewayDone)
+		if app.SIPGateway != nil {
+			app.SIPGateway.Run(notifierCtx)
+		}
+	}()
 
 	// Start presence reaper (sweeps every 10s; grace is 60s)
 	presenceCtx, presenceCancel := context.WithCancel(context.Background())
@@ -566,6 +598,7 @@ func runServer(args []string) {
 	chatFilesCancel()
 	fileScanCancel()
 	notifierCancel()
+	<-sipGatewayDone
 	slaProcessor.Stop()
 	presenceCancel()
 	presenceReaper.Stop()
@@ -851,6 +884,13 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 		return r
 	})
 
+	// API description (OpenAPI), for authenticated users
+	g.GET("/api/openapi.json", app.GetOpenAPISpec)
+	g.GET("/api/docs", app.GetAPIDocs)
+	g.GET("/api/docs/swagger-ui-bundle.js", app.GetAPIDocsScript)
+	g.GET("/api/docs/swagger-ui.css", app.GetAPIDocsStyle)
+	g.GET("/api/docs/init.js", app.GetAPIDocsInit)
+
 	// Current User (all authenticated users)
 	g.GET("/api/me", app.GetCurrentUser)
 	g.PUT("/api/me/settings", app.UpdateCurrentUserSettings)
@@ -1016,6 +1056,11 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.PUT("/api/occurrence-alerts/seen", app.MarkOccurrenceAlertsSeen)
 	g.PUT("/api/occurrence-alerts/dismiss-all", app.DismissAllOccurrenceAlerts)
 	g.PUT("/api/occurrence-alerts/{id}/dismiss", app.DismissOccurrenceAlert)
+	g.GET("/api/sales-task-alerts", app.ListSalesTaskAlerts)
+	g.PUT("/api/sales-task-alerts/seen", app.MarkSalesTaskAlertsSeen)
+	g.PUT("/api/sales-task-alerts/dismiss-all", app.DismissAllSalesTaskAlerts)
+	g.PUT("/api/sales-task-alerts/{id}/dismiss", app.DismissSalesTaskAlert)
+	g.PUT("/api/sales-task-alerts/{id}/seen", app.MarkSalesTaskAlertSeen)
 	g.GET("/api/occurrences/{id}/notifications", app.ListOccurrenceNotifications)
 	g.POST("/api/occurrences/{id}/notifications/{nid}/resolve", app.ResolveOccurrenceNotification)
 	g.GET("/api/occurrences/{id}/chat", app.GetOccurrenceChat)
@@ -1060,6 +1105,7 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.POST("/api/sales-opportunities", app.CreateSalesOpportunity)
 	g.GET("/api/sales-opportunities", app.ListSalesOpportunities)
 	g.GET("/api/sales-opportunities/summary", app.GetSalesOpportunitiesSummary)
+	g.GET("/api/sales-opportunities/report", app.GetSalesOpportunitiesReport)
 	g.GET("/api/sales-opportunities/scope", app.GetSalesOpportunitiesScope)
 	g.GET("/api/sales-opportunities/{id}", app.GetSalesOpportunity)
 	g.GET("/api/sales-opportunities/{id}/events", app.ListSalesOpportunityEvents)
@@ -1072,6 +1118,13 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.PUT("/api/sales-opportunities/{id}/xprocess-link", app.UpsertSalesOpportunityXProcessLink)
 	g.GET("/api/sales-opportunities/{id}/xprocess-candidates", app.ListSalesOpportunityXProcessCandidates)
 	g.DELETE("/api/sales-opportunities/{id}", app.DeleteSalesOpportunity)
+
+	// CRM — pipelines e etapas
+	g.GET("/api/crm/pipelines", app.ListCRMPipelines)
+	g.POST("/api/crm/pipelines/{id}/stages", app.CreateCRMStage)
+	g.PUT("/api/crm/pipelines/{id}/stages/order", app.ReorderCRMStages)
+	g.PUT("/api/crm/stages/{id}", app.UpdateCRMStage)
+	g.DELETE("/api/crm/stages/{id}", app.DeleteCRMStage)
 
 	// CRM — integração X2 ERP
 	g.GET("/api/sales-features", app.GetSalesFeatures)
@@ -1359,6 +1412,24 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.POST("/api/calls/permission-request", app.SendCallPermissionRequest)
 	g.GET("/api/calls/permission/{contactId}", app.GetCallPermission)
 	g.GET("/api/calls/ice-servers", app.GetICEServers)
+
+	// Softphone (browser <-> telephony provider; the server only keeps the extensions and the history)
+	g.GET("/api/sip/config", app.GetSIPConfig)
+	g.GET("/api/sip/contacts", app.ListSIPContacts)
+	g.POST("/api/sip/calls", app.CreateSIPCall)
+	g.POST("/api/sip/devices", app.RegisterSIPDevice)
+	g.DELETE("/api/sip/devices/{id}", app.DeleteSIPDevice)
+	g.GET("/api/sip/offers/{id}", app.GetSIPOffer)
+	g.POST("/api/sip/offers/{id}/answer", app.AnswerSIPOffer)
+	g.POST("/api/sip/offers/{id}/hangup", app.HangupSIPOffer)
+	g.PUT("/api/sip/calls/{id}", app.UpdateSIPCall)
+	g.POST("/api/sip/calls/{id}/heartbeat", app.HeartbeatSIPCall)
+	g.GET("/api/sip/server", app.GetSIPServer)
+	g.PUT("/api/sip/server", app.UpdateSIPServer)
+	g.GET("/api/sip/extensions", app.ListSIPExtensions)
+	g.POST("/api/sip/extensions", app.CreateSIPExtension)
+	g.PUT("/api/sip/extensions/{id}", app.UpdateSIPExtension)
+	g.DELETE("/api/sip/extensions/{id}", app.DeleteSIPExtension)
 
 	// Catalogs
 	g.GET("/api/catalogs", app.ListCatalogs)

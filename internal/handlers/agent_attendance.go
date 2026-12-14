@@ -63,7 +63,9 @@ func (a *App) continueSession(r *fastglue.Request, userID, orgID uuid.UUID, oldJ
 }
 
 func (a *App) endSession(r *fastglue.Request, userID, orgID uuid.UUID, jti string) {
-	a.recordSessionEvent(userID, orgID, "logout", a.sessionOf(jti), "manual", string(r.RequestCtx.UserAgent()))
+	sid := a.sessionOf(jti)
+	a.recordSessionEvent(userID, orgID, "logout", sid, "manual", string(r.RequestCtx.UserAgent()))
+	a.forgetSessionDevices(userID, sid)
 }
 
 // endSessionFromCookies records the logout of a browser. The refresh cookie
@@ -84,6 +86,7 @@ func (a *App) endSessionFromCookies(r *fastglue.Request) {
 	}
 	if cl, ok := tok.Claims.(*middleware.JWTClaims); ok {
 		a.recordSessionEvent(cl.UserID, cl.OrganizationID, "logout", sid, "manual", string(r.RequestCtx.UserAgent()))
+		a.forgetSessionDevices(cl.UserID, sid)
 	}
 }
 

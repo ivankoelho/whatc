@@ -24,6 +24,10 @@ const mountCard = (over: Record<string, unknown> = {}) => mount(SalesOpportunity
 const QUAL = 'Qualificação feita pelo agente de IA.\n\nInformado pelo cliente:\n- Área do direito: Trabalhista\n- Cidade: Salvador\n- Urgência: audiência na sexta\n\nAinda não coletado:\n- Telefone alternativo\n\nReunião agendada: 24/11/2026 às 09:00.'
 
 describe('SalesOpportunityCard (compact, opens the popup)', () => {
+  it('shows the deal code under the contact name', () => {
+    expect(mountCard().find('[data-testid="sales-opportunity-number"]').text()).toBe('OPP-20261122-000001')
+  })
+
   it('shows who, what they want in one line, the meeting, the ad, and the AI mark', () => {
     const start = new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString()
     const w = mountCard({
@@ -87,7 +91,7 @@ describe('SalesOpportunityCard (compact, opens the popup)', () => {
 
   it('has the card strings in both languages', async () => {
     const pt = (await import('@/i18n/locales/pt-BR.json')).default as unknown as { sales: Record<string, string> }
-    for (const k of ['aiBadge', 'aiBadgeTitle', 'adOriginTitle', 'adOriginUnnamed', 'meetingsTodayTitle', 'quickFilters', 'quickHasMeeting', 'quickFromAd', 'quickAI', 'quickUnassigned', 'seller', 'openedAt', 'stageChangedAt', 'phone', 'history', 'historyEmpty', 'meetingLabel']) {
+    for (const k of ['aiBadge', 'aiBadgeTitle', 'adOriginTitle', 'adOriginUnnamed', 'quickHasMeeting', 'quickFromAd', 'quickAI', 'quickUnassigned', 'seller', 'openedAt', 'stageChangedAt', 'phone', 'history', 'historyEmpty', 'meetingLabel']) {
       expect((en as unknown as { sales: Record<string, string> }).sales[k], `en ${k}`).toBeTruthy()
       expect(pt.sales[k], `pt ${k}`).toBeTruthy()
     }

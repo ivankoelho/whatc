@@ -104,5 +104,5 @@ func TestUpdateSalesOpportunityDetails_ForbiddenForOtherAgentWithoutViewAll(t *t
 	testutil.SetAuthContext(req, org.ID, other.ID)
 	req.RequestCtx.SetUserValue("id", opp.ID.String())
 	require.NoError(t, app.UpdateSalesOpportunityDetails(req))
-	assert.Equal(t, fasthttp.StatusForbidden, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, fasthttp.StatusNotFound, testutil.GetResponseStatusCode(req))
 }

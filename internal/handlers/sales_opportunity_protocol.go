@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"crypto/rand"
 	"fmt"
+	"math/big"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,10 +12,22 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// nextOpportunityNumber returns the next OPP-YYYYMMDD-NNNNNN for the
-// organisation and day. MUST run inside the same transaction as the
-// opportunity insert — see nextProtocolNumber's doc comment in
-// occurrence_protocol.go for why COUNT(*)+1 is not safe here either.
+// opportunitySuffix draws the 4 random digits of an opportunity number.
+// A var so tests can make the draw deterministic.
+var opportunitySuffix = func() int {
+	n, err := rand.Int(rand.Reader, big.NewInt(10000))
+	if err != nil {
+		panic(err) // crypto/rand never fails on supported platforms
+	}
+	return int(n.Int64())
+}
+
+// nextOpportunityNumber returns OPP-YYYYMMDD-NNNN for the organisation and
+// day, NNNN being 4 random digits not yet used by that org on that day.
+// MUST run inside the same transaction as the opportunity insert: the
+// per-day counter row is bumped first only to lock it, so concurrent creations
+// of the same org and day queue here and the "is it taken?" check below cannot
+// race (see nextProtocolNumber in occurrence_protocol.go).
 func (a *App) nextOpportunityNumber(tx *gorm.DB, orgID uuid.UUID, day time.Time) (string, error) {
 	dayKey := day.Format("20060102")
 
@@ -34,6 +48,21 @@ func (a *App) nextOpportunityNumber(tx *gorm.DB, orgID uuid.UUID, day time.Time)
 	if err := row.Scan(&seq); err != nil {
 		return "", err
 	}
+	// ponytail: 10,000 numbers per org per day; past ~half of that the redraws pile up. Widen the suffix if a day ever gets close.
+	if seq > 9000 {
+		return "", fmt.Errorf("opportunity numbers for %s are nearly exhausted (%d used)", dayKey, seq-1)
+	}
 
-	return fmt.Sprintf("OPP-%s-%06d", dayKey, seq), nil
+	for {
+		number := fmt.Sprintf("OPP-%s-%04d", dayKey, opportunitySuffix())
+		var taken int64
+		if err := tx.Model(&models.SalesOpportunity{}).Unscoped().
+			Where("organization_id = ? AND opportunity_number = ?", orgID, number).
+			Count(&taken).Error; err != nil {
+			return "", err
+		}
+		if taken == 0 {
+			return number, nil
+		}
+	}
 }

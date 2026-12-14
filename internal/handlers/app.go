@@ -68,6 +68,8 @@ type App struct {
 	// audioGate is what telephony asks before playing a file (see audio_gate.go).
 	audioGate     *AudioGate
 	audioGateOnce sync.Once
+	// SIPGateway holds the extensions of the users with the Android app (nil when push is not configured)
+	SIPGateway *SIPGateway
 	// wg tracks background goroutines for graceful shutdown
 	wg sync.WaitGroup
 }

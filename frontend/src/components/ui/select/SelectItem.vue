@@ -37,5 +37,7 @@ const forwardedProps = useForwardProps(delegatedProps)
     <SelectItemText>
       <slot />
     </SelectItemText>
+    <!-- Shown in the list only: outside SelectItemText, so the closed trigger shows just the item text. -->
+    <span v-if="$slots.description" class="ml-1.5 text-muted-foreground"><slot name="description" /></span>
   </SelectItem>
 </template>

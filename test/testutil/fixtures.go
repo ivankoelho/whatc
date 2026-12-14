@@ -7,6 +7,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/database"
 	"github.com/shridarpatil/whatomate/internal/middleware"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/stretchr/testify/require"
@@ -31,6 +32,9 @@ func CreateTestOrganization(t *testing.T, db *gorm.DB) *models.Organization {
 		Slug:      "test-org-" + uuid.New().String()[:8],
 	}
 	require.NoError(t, db.Create(org).Error)
+	// Same as a real org (CreateOrganization handler): it has the CRM default pipeline, so the
+	// stage_id triggers are live in every handler test.
+	require.NoError(t, database.SeedCRMPipelineForOrg(db, org.ID))
 	return org
 }
 

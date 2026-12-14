@@ -58,7 +58,21 @@ describe('SalesOpportunityDialog', () => {
     expect(w.find('[data-testid="dialog-stage"]').text()).toBe('Potential')
     expect(svc.listEvents).toHaveBeenCalledWith('s1')
     expect(w.find('[data-testid="dialog-events"]').text()).toContain('Opportunity opened')
-    expect(w.find('[data-testid="dialog-events"]').text()).toContain('Changed stage')
+    expect(w.findAll('[data-testid="dialog-events"] li').map(li => li.text())[0]).toContain('Changed stage') // newest first
+  })
+
+  // I-2/D7: the badge is the deal's state: its CRM stage while open (renamed or new stages too, whatever the legacy
+  // enum holds), its outcome once closed.
+  it.each([
+    ['aberta', 'Orçamento'],
+    ['convertida', 'Converted'],
+    ['perdida', 'Lost'],
+    ['cancelada', 'Cancelled'],
+  ])('the stage badge of a deal with status %s reads %s', async (status, label) => {
+    const w = mountIt(base({ status, stage: 'abrir_orcamento' }))
+    await w.setProps({ stageName: 'Orçamento' } as never)
+    await openIt(w)
+    expect(w.find('[data-testid="dialog-stage"]').text()).toBe(label)
   })
 
   it('fills itself when it is mounted already open, which is how the board uses it', async () => {
@@ -111,6 +125,15 @@ describe('SalesOpportunityDialog', () => {
     expect(svc.updateDetails).toHaveBeenCalledWith('s1', { realized_value: 650 })
   })
 
+  it('saves the NF and order number of a converted sale', async () => {
+    const w = mountIt(base({ status: 'convertida', order_number: 'PV-1' }))
+    await openIt(w)
+    await w.find('[data-testid="dialog-invoice-number"]').setValue(' 000123 ')
+    await w.find('[data-testid="dialog-save"]').trigger('click')
+    await flushPromises()
+    expect(svc.updateDetails).toHaveBeenCalledWith('s1', { invoice_number: '000123' })
+  })
+
   it('offers convert and lose only for an open opportunity in direcionada, and hands them to the board', async () => {
     let w = mountIt(base())
     await openIt(w)
@@ -122,6 +145,19 @@ describe('SalesOpportunityDialog', () => {
     await w.find('[data-testid="dialog-lose"]').trigger('click')
     expect(w.emitted('convert')).toHaveLength(1)
     expect(w.emitted('lose')).toHaveLength(1)
+  })
+
+  it('on the CRM board, the stage decides: a stage that requires direcionamento closes deals, whatever the legacy enum', async () => {
+    let w = mountIt(base({ stage: 'direcionada' }))
+    await w.setProps({ requiresDirecionamento: false })
+    await openIt(w)
+    expect(w.find('[data-testid="dialog-convert"]').exists()).toBe(false)
+
+    w = mountIt(base({ stage: 'potencial' }))
+    await w.setProps({ requiresDirecionamento: true })
+    await openIt(w)
+    expect(w.find('[data-testid="dialog-convert"]').exists()).toBe(true)
+    expect(w.find('[data-testid="dialog-lose"]').exists()).toBe(true)
   })
 
   it('hides the X2 order field when the organization has no X2 integration', async () => {
@@ -180,5 +216,26 @@ describe('SalesOpportunityDialog', () => {
     await openIt(w)
     expect(w.text()).toContain('No events recorded')
     expect(w.find('[data-testid="dialog-save"]').exists()).toBe(true)
+  })
+
+  it('D1: a lost deal shows the loss reason, its note and when it closed; a converted one its conversion source', async () => {
+    let w = mountIt(base({ status: 'perdida', loss_reason: 'preco', loss_notes: 'Achou caro', lost_at: '2026-12-06T15:00:00Z' }))
+    await openIt(w)
+    let facts = w.find('[data-testid="dialog-closing"]').text()
+    expect(facts).toContain(en.sales.lossReason)
+    expect(facts).toContain(en.sales.lossReasonPreco)
+    expect(facts).toContain('Achou caro')
+    expect(facts).toContain(en.sales.columnClosedDate)
+    w = mountIt(base({ status: 'convertida', conversion_source: 'manual', converted_at: '2026-12-05T15:00:00Z' }))
+    await openIt(w)
+    facts = w.find('[data-testid="dialog-closing"]').text()
+    expect(facts).toContain(en.sales.conversionSourceManual)
+    expect(facts).not.toContain(en.sales.lossReason)
+    w = mountIt(base({ status: 'cancelada', cancelled_at: '2026-12-07T15:00:00Z' }))
+    await openIt(w)
+    expect(w.find('[data-testid="dialog-closing"]').text()).toContain(en.sales.columnClosedDate)
+    w = mountIt(base())
+    await openIt(w)
+    expect(w.find('[data-testid="dialog-closing"]').exists()).toBe(false)
   })
 })

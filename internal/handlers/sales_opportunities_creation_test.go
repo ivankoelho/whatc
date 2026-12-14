@@ -24,7 +24,7 @@ func TestCreateOrRetriggerSalesOpportunity_CreatesInPotencial(t *testing.T) {
 	assert.Equal(t, models.SalesOpportunityStatusAberta, opp.Status)
 	require.NotNil(t, opp.AssignedUserID)
 	assert.Equal(t, user.ID, *opp.AssignedUserID)
-	assert.Regexp(t, `^OPP-\d{8}-\d{6}$`, opp.OpportunityNumber)
+	assert.Regexp(t, `^OPP-\d{8}-\d{4}$`, opp.OpportunityNumber)
 
 	var events []models.SalesOpportunityEvent
 	require.NoError(t, app.DB.Where("sales_opportunity_id = ?", opp.ID).Find(&events).Error)

@@ -47,6 +47,10 @@ func (a *App) ListCallLogs(r *fastglue.Request) error {
 		query = query.Where("call_logs.whatsapp_account = ?", account)
 		countQuery = countQuery.Where("whatsapp_account = ?", account)
 	}
+	if channel := string(r.RequestCtx.QueryArgs().Peek("channel")); channel != "" {
+		query = query.Where("call_logs.channel = ?", channel)
+		countQuery = countQuery.Where("channel = ?", channel)
+	}
 	if contactIDStr != "" {
 		query = query.Where("call_logs.contact_id = ?", contactIDStr)
 		countQuery = countQuery.Where("contact_id = ?", contactIDStr)

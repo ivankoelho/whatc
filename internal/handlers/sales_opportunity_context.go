@@ -58,9 +58,16 @@ func (a *App) enrichOpportunities(orgID uuid.UUID, opps []models.SalesOpportunit
 	}
 }
 
-// sendOpportunity answers a write with the opportunity as the board shows it (ad origin and booked meeting included),
-// so the card does not lose those chips when the response replaces it.
+// sendOpportunity answers a write with the opportunity as the board shows it (seller, ad origin and booked meeting
+// included), so the card does not lose them when the response replaces it. The seller is trimmed to what the card
+// shows, the same shape ListSalesOpportunities preloads.
 func (a *App) sendOpportunity(r *fastglue.Request, orgID uuid.UUID, opp *models.SalesOpportunity) error {
+	if opp.AssignedUserID != nil && (opp.AssignedUser == nil || opp.AssignedUser.ID != *opp.AssignedUserID) {
+		var seller models.User
+		if err := a.DB.Select("id", "full_name").First(&seller, "id = ?", *opp.AssignedUserID).Error; err == nil {
+			opp.AssignedUser = &seller
+		}
+	}
 	one := []models.SalesOpportunity{*opp}
 	a.enrichOpportunities(orgID, one)
 	return r.SendEnvelope(one[0])

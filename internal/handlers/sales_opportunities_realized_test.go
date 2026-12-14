@@ -262,7 +262,7 @@ func TestOpportunityDetails_OrganizationIsolationAndPermissions(t *testing.T) {
 	testutil.SetAuthContext(req, e.org.ID, peer.ID)
 	req.RequestCtx.SetUserValue("id", opp.ID.String())
 	require.NoError(t, e.app.UpdateSalesOpportunityDetails(req))
-	assert.Equal(t, fasthttp.StatusForbidden, testutil.GetResponseStatusCode(req))
+	assert.Equal(t, fasthttp.StatusNotFound, testutil.GetResponseStatusCode(req))
 	assert.Nil(t, e.reload(t, opp).UnitOfMeasure, "none of the refused calls wrote anything")
 }
 

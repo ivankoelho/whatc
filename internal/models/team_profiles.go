@@ -16,11 +16,11 @@ type TeamProfile struct {
 // TeamProfiles returns the SAC / Vendas / Logística / Supervisão presets. Each
 // one starts from the agent baseline and adds only what the team needs.
 func TeamProfiles() []TeamProfile {
-	// The agent baseline carries sales_opportunities; only Vendas and the
-	// supervisors should see the funnel, so strip it and add it back per profile.
+	// The agent baseline carries sales_opportunities and crm.*; only the commercial
+	// profiles and the supervisors should see the funnel, so strip it and add it back per profile.
 	var base []string
 	for _, k := range SystemRolePermissions()["agent"] {
-		if !strings.HasPrefix(k, "sales_opportunities:") {
+		if !strings.HasPrefix(k, "sales_opportunities:") && !strings.HasPrefix(k, "crm.") {
 			base = append(base, k)
 		}
 	}
@@ -61,7 +61,7 @@ func TeamProfiles() []TeamProfile {
 			// and the Logística support): so the agent baseline's occurrences:* is taken out.
 			// No contacts:write: a seller works the customers that already exist and never registers one, nor starts a
 			// conversation with an unknown number (SendTemplateMessage checks contacts:write before creating a contact).
-			Permissions: without(with("contacts:read", "tags:read", "templates:read", "sales_opportunities:read", "sales_opportunities:write"),
+			Permissions: without(with("contacts:read", "tags:read", "templates:read", "sales_opportunities:read", "sales_opportunities:write", "crm.stages:read"),
 				"occurrences:read", "occurrences:write"),
 		},
 		{
@@ -93,7 +93,7 @@ func TeamProfiles() []TeamProfile {
 			Permissions: with(
 				"contacts:read", "contacts:write", "tags:read", "templates:read",
 				"conversations:view_team", "chat.assign:write", "occurrences:resolve_send",
-				"sales_opportunities:read", "sales_opportunities:write", "sales_opportunities:view_team",
+				"sales_opportunities:read", "sales_opportunities:write", "sales_opportunities:view_team", "crm.stages:read",
 				"analytics:read", "analytics.agents:read", "analytics.agents:view_team",
 				"call_logs:read",
 			),
@@ -105,11 +105,34 @@ func TeamProfiles() []TeamProfile {
 			Permissions: with(
 				"contacts:read", "contacts:write", "contacts:export", "tags:read", "templates:read",
 				"conversations:view_team", "occurrences:view_all", "chat.assign:write", "occurrences:resolve_send",
-				"sales_opportunities:read", "sales_opportunities:write", "sales_opportunities:view_all",
+				"sales_opportunities:read", "sales_opportunities:write", "sales_opportunities:view_all", "crm.stages:read",
 				"team_chat:manage",
 				"analytics:read", "analytics.agents:read",
 				"call_logs:read", "teams:read", "users:read",
 			),
+		},
+		{
+			Key:         "gerente_comercial",
+			Name:        "Gerente comercial",
+			Description: "Gerencia o CRM comercial: vê e movimenta os negócios de todos os vendedores e administra as etapas do pipeline. Não usa Protocolos",
+			// Not built on the agent baseline: a commercial manager works the CRM, not the WhatsApp queue nor Protocolos.
+			Permissions: []string{
+				"sales_opportunities:read", "sales_opportunities:write", "sales_opportunities:view_all",
+				"crm.stages:read", "crm.stages:write", "crm.stages:delete",
+				"contacts:read", "tags:read",
+				"analytics:read", "analytics.agents:read",
+				"team_chat:read", "team_chat:write",
+			},
+		},
+		{
+			Key:         "consulta_comercial",
+			Name:        "Consulta comercial",
+			Description: "Somente leitura do CRM comercial: vê todos os negócios e a configuração das etapas, sem criar, mover ou alterar nada",
+			// view_all widens what read sees; with no sales_opportunities:write the holder cannot change any deal.
+			Permissions: []string{
+				"sales_opportunities:read", "sales_opportunities:view_all",
+				"crm.stages:read",
+			},
 		},
 	}
 }

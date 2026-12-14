@@ -193,7 +193,7 @@ export interface XProcessIntegrationStatus {
 // Which parts of the sales screens this organization uses (the X2 order needs the integration; direcionamento is a
 // retail funnel rule that can be switched off in Settings).
 export const salesFeaturesService = {
-  get: () => api.get<{ data: { xprocess: boolean; direcionamento: boolean } }>('/sales-features'),
+  get: () => api.get<{ data: { xprocess: boolean; direcionamento: boolean; sla: boolean } }>('/sales-features'),
 }
 
 export const xprocessIntegrationService = {
@@ -564,6 +564,26 @@ export interface OccurrenceAlert {
   priority: 'low' | 'normal' | 'high' | 'urgent'
   opened_at: string
   actor_name?: string
+}
+
+/** An overdue next task of one of the caller's open opportunities (header bell). */
+export interface SalesTaskAlert {
+  id: string
+  created_at: string
+  seen_at?: string
+  sales_opportunity_id: string
+  opportunity_number: string
+  contact_name: string
+  task_at: string
+  task_note: string
+}
+
+export const salesTaskAlertsService = {
+  list: () => api.get<ApiEnvelope<{ alerts: SalesTaskAlert[]; unseen: number }>>('/sales-task-alerts'),
+  markSeen: () => api.put('/sales-task-alerts/seen'),
+  markOneSeen: (id: string) => api.put(`/sales-task-alerts/${id}/seen`),
+  dismiss: (id: string) => api.put(`/sales-task-alerts/${id}/dismiss`),
+  dismissAll: () => api.put('/sales-task-alerts/dismiss-all'),
 }
 
 export const occurrenceAlertsService = {
@@ -1428,6 +1448,9 @@ export interface CallLog {
   ended_at?: string
   disconnected_by?: 'client' | 'agent' | 'system'
   error_message?: string
+  channel?: 'whatsapp' | 'sip'
+  outcome_reason?: string
+  duration_known?: boolean
   recording_s3_key?: string
   recording_duration?: number
   contact?: {
@@ -1581,6 +1604,64 @@ export interface CallPermission {
   requested_at: string
   responded_at?: string
   expires_at?: string
+}
+
+// Softphone
+export interface SipExtension {
+  id: string
+  user_id: string
+  user_name: string
+  username: string
+  has_password: boolean
+  enabled: boolean
+}
+
+export interface SipServer {
+  wss_url: string
+  domain: string
+}
+
+export interface SipContact {
+  user_id: string
+  name: string
+  extension: string
+  unit_id: string | null
+  unit: string
+  department: string
+  online: boolean
+}
+
+export type SipExtensionInput = Pick<SipExtension, 'user_id' | 'username' | 'enabled'> & { password: string }
+
+export interface SipConfig {
+  configured: boolean
+  wss_url: string
+  domain: string
+  username: string
+  password: string
+  display_name: string
+}
+
+export interface SipCallEvent {
+  status: 'ringing' | 'answered' | 'completed' | 'rejected' | 'missed' | 'failed'
+  disconnected_by?: 'client' | 'agent' | 'system'
+  outcome_reason?: 'cancelled' | 'busy'
+  error_message?: string
+}
+
+export const softphoneService = {
+  config: () => api.get<ApiEnvelope<SipConfig>>('/sip/config'),
+  contacts: () => api.get<ApiEnvelope<{ unit_id: string | null; contacts: SipContact[] }>>('/sip/contacts'),
+  createCall: (data: { client_call_ref: string; direction: 'incoming' | 'outgoing'; phone: string; provider_call_id?: string; contact_id?: string }) =>
+    api.post<ApiEnvelope<{ id: string }>>('/sip/calls', data),
+  updateCall: (id: string, data: SipCallEvent) => api.put(`/sip/calls/${id}`, data),
+  heartbeat: (id: string) => api.post(`/sip/calls/${id}/heartbeat`, {}),
+  getServer: () => api.get<ApiEnvelope<SipServer>>('/sip/server'),
+  saveServer: (data: SipServer) => api.put<ApiEnvelope<SipServer & { passwords_erased: number }>>('/sip/server', data),
+  listExtensions: () => api.get<ApiEnvelope<{ extensions: SipExtension[] }>>('/sip/extensions'),
+  createExtension: (data: SipExtensionInput) => api.post<ApiEnvelope<SipExtension>>('/sip/extensions', data),
+  updateExtension: (id: string, data: SipExtensionInput) => api.put<ApiEnvelope<SipExtension>>(`/sip/extensions/${id}`, data),
+  deleteExtension: (id: string) => api.delete(`/sip/extensions/${id}`),
 }
 
 export const outgoingCallsService = {
@@ -1989,6 +2070,8 @@ export interface SalesOpportunity {
   source_transfer_id?: string
   assigned_user_id?: string
   stage: SalesOpportunityStage
+  // The CRM stage (source of truth since CRM etapa 3); `stage` is the legacy enum kept in step.
+  stage_id: string
   status: SalesOpportunityStatus
   interest?: string
   estimated_value?: number
@@ -2000,6 +2083,8 @@ export interface SalesOpportunity {
   unit_of_measure?: 'UN' | 'M' | 'M2' | 'KG' | 'PCT' | 'CX'
   // What actually happened. realized_value is overwritten by X2 when the order is reconciled.
   realized_value?: number
+  invoice_number?: string
+  order_number?: string
   realized_quantity?: number
   direcionamento?: SalesDirecionamento
   conversion_source?: SalesConversionSource
@@ -2057,6 +2142,26 @@ export interface SalesSummary {
   valor_prospecto: number
   valor_convertido: number
   valor_perdido: number
+  /** Only with pipeline_id: open deals per stage, same scope and filters as the list (sla_overdue with the SLA on). */
+  stages?: { stage_id: string; count: number; value: number; sla_overdue?: number }[]
+  /** Only with the sales SLA on: open deals past their stage's SLA, computed live. */
+  sla_overdue?: number
+  /** Only with pipeline_id (C4): realized value of the period's conversions, how many are reconciled, how many not. */
+  valor_realizado?: number
+  conciliados?: number
+  conciliacao_pendente?: number
+  /** Only with interval=day|week|month (and from/to): one point per day/week/month, clipped to the period. */
+  series?: SalesSeriesPoint[]
+}
+
+export interface SalesSeriesPoint {
+  start: string
+  end: string
+  partial: boolean
+  opened: number
+  converted: number
+  converted_value: number
+  lost: number
 }
 
 export const salesOpportunitiesService = {
@@ -2067,18 +2172,25 @@ export const salesOpportunitiesService = {
     api.get<ApiEnvelope<{ targets: { id: string; name: string; unit_id?: string; unit_name?: string }[] }>>('/occurrences/forward-targets'),
   summary: (params?: Record<string, string>) =>
     api.get<ApiEnvelope<SalesSummary>>('/sales-opportunities/summary', { params }),
+  /** The Lista's PDF report: every deal of the selection and the screen filters (the list's params, no page). */
+  report: (params?: Record<string, string>) =>
+    api.get<Blob>('/sales-opportunities/report', { params, responseType: 'blob' }),
   scope: () => api.get<ApiEnvelope<SalesScopeInfo>>('/sales-opportunities/scope'),
-  create: (data: { contact_id: string; interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string }) =>
-    api.post<ApiEnvelope<SalesOpportunity>>('/sales-opportunities', data),
+  create: (data: { contact_id: string; interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string; stage_id?: string }) =>
+    // existing: the contact already had an open deal, returned unchanged (no new deal, stage kept).
+    api.post<ApiEnvelope<SalesOpportunity & { existing?: boolean }>>('/sales-opportunities', data),
   // Permanent delete, regardless of stage/status — super admin only, the
   // backend 403s anyone else even with sales_opportunities:delete granted.
   delete: (id: string) => api.delete<ApiEnvelope<{ deleted: boolean }>>(`/sales-opportunities/${id}`),
   get: (id: string) => api.get<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}`),
   changeStage: (id: string, stage: SalesOpportunityStage) =>
     api.put<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/stage`, { stage }),
+  /** CRM board: move to a stage by id (400 when it is gone or belongs to another pipeline). */
+  moveToStage: (id: string, stageId: string) =>
+    api.put<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/stage`, { stage_id: stageId }),
   changeDirecionamento: (id: string, direcionamento: SalesDirecionamento) =>
     api.put<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/direcionamento`, { direcionamento }),
-  updateDetails: (id: string, details: { interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string; realized_value?: number; realized_quantity?: number; next_task_at?: string; next_task_note?: string }) =>
+  updateDetails: (id: string, details: { interest?: string; estimated_value?: number; estimated_quantity?: number; unit_of_measure?: string; realized_value?: number; realized_quantity?: number; invoice_number?: string; order_number?: string; next_task_at?: string; next_task_note?: string }) =>
     api.put<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/details`, details),
   convert: (id: string, realized?: { realized_value?: number; realized_quantity?: number }) =>
     api.post<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/convert`, realized),
@@ -2086,6 +2198,52 @@ export const salesOpportunitiesService = {
     api.post<ApiEnvelope<SalesOpportunity>>(`/sales-opportunities/${id}/lose`, { loss_reason: lossReason, loss_notes: lossNotes }),
   listEvents: (id: string) =>
     api.get<ApiEnvelope<{ events: SalesOpportunityEvent[] }>>(`/sales-opportunities/${id}/events`),
+}
+
+// CRM pipelines and their editable stages (CRM etapa 4 API). Won/lost are not stages: they stay the opportunity status.
+export interface CRMStage {
+  id: string
+  pipeline_id: string
+  name: string
+  color: string
+  position: number
+  requires_direcionamento: boolean
+  sla_days?: number
+  /** The legacy enum value this stage stands for; absent on user-made stages. */
+  legacy_key?: SalesOpportunityStage
+}
+
+export interface CRMPipeline {
+  id: string
+  name: string
+  is_default: boolean
+  stages: CRMStage[]
+}
+
+/** Body of create; position is optional (omitted = last). */
+export interface CRMStageInput {
+  name: string
+  color: string
+  requires_direcionamento: boolean
+  sla_days?: number | null
+  position?: number
+}
+
+/** Body of update: any subset of these (at least one). */
+export type CRMStagePatch = Partial<Pick<CRMStageInput, 'name' | 'color' | 'requires_direcionamento' | 'sla_days'>>
+
+export const crmService = {
+  pipelines: () => api.get<ApiEnvelope<{ pipelines: CRMPipeline[] }>>('/crm/pipelines'),
+  createStage: (pipelineId: string, data: CRMStageInput) =>
+    api.post<ApiEnvelope<CRMStage>>(`/crm/pipelines/${pipelineId}/stages`, data),
+  /** Send only what changed (M3): an absent field is kept, sla_days null clears the SLA. */
+  updateStage: (id: string, data: CRMStagePatch) => api.put<ApiEnvelope<CRMStage>>(`/crm/stages/${id}`, data),
+  /** ids: every live stage of the pipeline, in the new order. */
+  reorderStages: (pipelineId: string, ids: string[]) =>
+    api.put<ApiEnvelope<{ ids: string[] }>>(`/crm/pipelines/${pipelineId}/stages/order`, { ids }),
+  deleteStage: (id: string, moveToStageId?: string) =>
+    api.delete<ApiEnvelope<{ deleted: boolean; moved_deals: number }>>(`/crm/stages/${id}`,
+      { params: moveToStageId ? { move_to_stage_id: moveToStageId } : undefined }),
 }
 
 // X2 (XProcess) pedido/documento link on a sales opportunity — Task 8's

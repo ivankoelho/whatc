@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -57,6 +57,11 @@ watch(activeTab, (value) => {
   }
 }, { immediate: true })
 
+// On a phone the rail is a scrolling strip: bring the active tab into view.
+const hubEl = ref<{ $el: HTMLElement } | null>(null)
+watch([activeTab, hubEl], () => nextTick(() =>
+  hubEl.value?.$el?.querySelector?.('[role=tab][data-state=active]')?.scrollIntoView?.({ inline: 'center', block: 'nearest' })))
+
 function onTabChange(value: string | number) {
   router.replace({ query: { ...route.query, tab: String(value) } })
 }
@@ -68,6 +73,7 @@ function onTabChange(value: string | number) {
   </div>
   <Tabs
     v-else
+    ref="hubEl"
     :model-value="activeTab ?? undefined"
     orientation="vertical"
     class="flex h-full min-h-0 w-full"

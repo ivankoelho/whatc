@@ -20,12 +20,12 @@ var permissionGroups = []PermissionGroup{
 	{"admin", 10, []string{ResourceUsers, ResourceTeams, ResourceRoles, ResourceOrganizations, ResourceAuditLogs, ResourceSettingsGeneral, ResourceSettingsSSO}},
 	{"service", 20, []string{ResourceChat, ResourceChatAssign, ResourceTeamChat, ResourceConversations, ResourceContacts, ResourceContactName, ResourceTags, ResourceTransfers, ResourceCannedResponses}},
 	{"crm", 30, []string{ResourceOccurrences, ResourceOccurrenceStages, ResourceOccurrenceCategories, ResourceOccurrenceWhatHappened, ResourceOccurrenceSLAPolicies, ResourceOccurrenceProcesses, ResourceUnits, ResourceDepartments}},
-	{"sales", 40, []string{ResourceSalesOpportunities}},
+	{"sales", 40, []string{ResourceSalesOpportunities, ResourceCRMStages, ResourceCRMPipelines}},
 	{"whatsapp", 50, []string{ResourceAccounts, ResourceTemplates, ResourceCampaigns, ResourceFlowsWhatsApp, ResourceFlowsChatbot, ResourceChatbotKeywords, ResourceSettingsChatbot}},
 	{"ai", 60, []string{ResourceChatbotAI, ResourceKnowledge, ResourceAITools}},
 	{"integrations", 70, []string{ResourceXProcessIntegration, ResourceWebhooks, ResourceAPIKeys, ResourceCustomActions}},
 	{"analytics", 80, []string{ResourceAnalytics, ResourceAnalyticsAgents, ResourceWhatsAppUsage}},
-	{"calls", 90, []string{ResourceCallLogs, ResourceIVRFlows, ResourceCallTransfers, ResourceOutgoingCalls}},
+	{"calls", 90, []string{ResourceCallLogs, ResourceIVRFlows, ResourceCallTransfers, ResourceOutgoingCalls, ResourceSIPCalls, ResourceSIPExtensions}},
 }
 
 // permissionActionOrder ranks actions inside a resource: reading first, then
