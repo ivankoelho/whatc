@@ -101,7 +101,7 @@ func (r *PresenceReaper) sweepAwayOrganization(orgID uuid.UUID, mins int, now ti
 		// the agent is the one waiting for the customer there is nothing urgent: it
 		// stays with them, and if the customer writes later it is handed over then
 		// (ReevaluateOnCustomerReply).
-		released += r.app.handOverWaitingAttendances(orgID, agentID, distEventReassignedAwayTimeout, distEventReturnedAwayTimeout)
+		released += r.app.handOverWaitingAttendances(orgID, agentID, distEventReassignedAwayTimeout, distEventReturnedAwayTimeout, false)
 	}
 	return released
 }

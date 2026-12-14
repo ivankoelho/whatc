@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shridarpatil/whatomate/internal/assignment"
 	"github.com/shridarpatil/whatomate/internal/handlers"
 	"github.com/shridarpatil/whatomate/internal/models"
 	"github.com/shridarpatil/whatomate/test/testutil"
@@ -62,11 +63,25 @@ func quietTransfer(t *testing.T, app *handlers.App, orgID uuid.UUID, accountName
 	return createTestTransfer(t, app, orgID, contact.ID, accountName, models.TransferStatusActive, &agentID)
 }
 
+// queueTeam puts the agent in a team whose attendances wait in the queue for whoever
+// picks them (manual strategy), with a colleague online to pick them: the only
+// situation in which the offline release returns an attendance to the queue.
+func queueTeam(t *testing.T, app *handlers.App, orgID, agentID uuid.UUID) *models.Team {
+	t.Helper()
+	if app.Assigner == nil {
+		app.Assigner = assignment.New(app.DB, app.Redis, app.Log)
+	}
+	team := createTestTeam(t, app, orgID, agentID, createTestAgent(t, app, orgID).ID)
+	require.NoError(t, app.DB.Model(team).Update("assignment_strategy", models.AssignmentStrategyManual).Error)
+	return team
+}
+
 func TestPresenceReaper_ReleasesOnlyAfterGracePeriod(t *testing.T) {
 	app := newTestApp(t)
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, agent.ID)
 	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 
 	presence := newFakePresence()
@@ -90,6 +105,7 @@ func TestPresenceReaper_ReconnectWithinGraceKeepsAssignmentsAndRestartsClock(t *
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, agent.ID)
 	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 
 	presence := newFakePresence()
@@ -118,6 +134,7 @@ func TestPresenceReaper_NeverTouchesConnectedAgentsOrOtherAgentsTransfers(t *tes
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	gone, here := createTestAgent(t, app, org.ID), createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, gone.ID)
 	goneTr := waitingTransfer(t, app, org.ID, account.Name, gone.ID)
 	hereTr := waitingTransfer(t, app, org.ID, account.Name, here.ID)
 
@@ -141,6 +158,7 @@ func TestPresenceReaper_SecondSweepDoesNotReturnTheSameTransferAgain(t *testing.
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, agent.ID)
 	waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 
 	presence := newFakePresence()
@@ -189,6 +207,7 @@ func TestPresenceReaper_OnPresenceChangeTracksClock(t *testing.T) {
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, agent.ID)
 	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 
 	presence := newFakePresence()
@@ -216,6 +235,7 @@ func TestPresenceReaper_GraceIsConfigurablePerOrganization(t *testing.T) {
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, agent.ID)
 	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 	require.NoError(t, app.DB.Create(&models.ChatbotSettings{
 		BaseModel:       models.BaseModel{ID: uuid.New()},
@@ -241,9 +261,7 @@ func TestPresenceReaper_TeamlessAttendanceStaysVisibleToTheAgentsTeam(t *testing
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
-	team := models.Team{BaseModel: models.BaseModel{ID: uuid.New()}, OrganizationID: org.ID, Name: "Suporte"}
-	require.NoError(t, app.DB.Create(&team).Error)
-	require.NoError(t, app.DB.Create(&models.TeamMember{BaseModel: models.BaseModel{ID: uuid.New()}, TeamID: team.ID, UserID: agent.ID}).Error)
+	team := queueTeam(t, app, org.ID, agent.ID)
 	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 	require.Nil(t, tr.TeamID)
 
@@ -270,6 +288,7 @@ func TestPresenceReaper_OnlyWaitingCustomersLeaveAndTheCarteiraStays(t *testing.
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, agent.ID)
 	waiting := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 	quiet := quietTransfer(t, app, org.ID, account.Name, agent.ID)
 	require.NoError(t, app.DB.Model(&models.Contact{}).Where("id = ?", waiting.ContactID).Update("assigned_user_id", agent.ID).Error)
@@ -308,6 +327,7 @@ func TestPresenceReaper_OrganizationCanTurnTheOfflineReleaseOff(t *testing.T) {
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, agent.ID)
 	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 	s := models.ChatbotSettings{BaseModel: models.BaseModel{ID: uuid.New()}, OrganizationID: org.ID,
 		AgentAssignment: models.AgentAssignmentConfig{OfflineReleaseAfterMins: 1, OfflineReleaseEnabled: true}}
@@ -333,6 +353,7 @@ func TestPresenceReaper_OnlyBusinessHoursCount(t *testing.T) {
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, agent.ID)
 	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 
 	hours := models.JSONBArray{}
@@ -369,6 +390,7 @@ func TestPresenceReaper_ClockSurvivesARestart(t *testing.T) {
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, agent.ID)
 	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 	require.NoError(t, app.DB.Create(&models.AgentPresenceLog{
 		OrganizationID: org.ID, UserID: agent.ID, State: models.AgentStateOffline,
@@ -382,4 +404,111 @@ func TestPresenceReaper_ClockSurvivesARestart(t *testing.T) {
 
 	assert.Equal(t, 1, reaper.Sweep(time.Now()), "offline for 30 min per the log: past a 10 min grace on the first sweep")
 	assert.Nil(t, assignedTo(t, app, tr.ID))
+}
+
+// teamSweep is an agent disconnected past the grace with a waiting customer, in a
+// round robin team with one colleague whose connection the test controls.
+type teamSweep struct {
+	app            *handlers.App
+	org            *models.Organization
+	agent, mate    *models.User
+	transfer       *models.AgentTransfer
+	presence       *fakePresence
+	sweepPastGrace func() int
+}
+
+func newTeamSweep(t *testing.T, inTeam bool) *teamSweep {
+	t.Helper()
+	app := newTestApp(t)
+	presence := newFakePresence()
+	app.Assigner = assignment.New(app.DB, app.Redis, app.Log)
+	app.Assigner.SetPresence(presence.is)
+	org := testutil.CreateTestOrganization(t, app.DB)
+	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
+	agent, mate := createTestAgent(t, app, org.ID), createTestAgent(t, app, org.ID)
+	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
+	if inTeam {
+		team := createTestTeam(t, app, org.ID, agent.ID, mate.ID)
+		require.NoError(t, app.DB.Model(tr).Update("team_id", team.ID).Error)
+	}
+	presence.set(agent.ID, false)
+	presence.set(mate.ID, false)
+
+	reaper := handlers.NewPresenceReaper(app, 60*time.Second, time.Second)
+	at := time.Now()
+	reaper.Sweep(at)
+	return &teamSweep{app: app, org: org, agent: agent, mate: mate, transfer: tr, presence: presence,
+		sweepPastGrace: func() int {
+			at = at.Add(2 * time.Minute)
+			return reaper.Sweep(at)
+		}}
+}
+
+func (s *teamSweep) audits(t *testing.T) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, s.app.DB.Model(&models.AgentTransferAssignment{}).Where("transfer_id = ?", s.transfer.ID).Count(&n).Error)
+	return n
+}
+
+// With no colleague to take over, the queue would only strip the customer of the one
+// seller who answers them: the attendance stays, and moves as soon as someone connects.
+func TestPresenceReaper_KeepsTheAttendanceUntilAColleagueIsOnline(t *testing.T) {
+	s := newTeamSweep(t, true)
+
+	assert.Zero(t, s.sweepPastGrace(), "nobody to take over: nothing moves")
+	assert.Zero(t, s.sweepPastGrace())
+	got := assignedTo(t, s.app, s.transfer.ID)
+	require.NotNil(t, got, "the attendance must not go to a queue nobody is watching")
+	assert.Equal(t, s.agent.ID, *got)
+	assert.Zero(t, s.audits(t), "keeping the attendance is not an event")
+
+	s.presence.set(s.mate.ID, true)
+	assert.Equal(t, 1, s.sweepPastGrace(), "a colleague connected: handed over on the next sweep")
+	got = assignedTo(t, s.app, s.transfer.ID)
+	require.NotNil(t, got)
+	assert.Equal(t, s.mate.ID, *got)
+	assert.NotNil(t, distributionAudit(t, s.app, s.transfer.ID, "reassigned_offline"))
+}
+
+// A colleague who is connected but marked away cannot receive it either.
+func TestPresenceReaper_AwayColleagueDoesNotCount(t *testing.T) {
+	s := newTeamSweep(t, true)
+	s.presence.set(s.mate.ID, true)
+	require.NoError(t, s.app.DB.Model(&models.User{}).Where("id = ?", s.mate.ID).Update("is_available", false).Error)
+
+	assert.Zero(t, s.sweepPastGrace())
+	got := assignedTo(t, s.app, s.transfer.ID)
+	require.NotNil(t, got)
+	assert.Equal(t, s.agent.ID, *got)
+}
+
+// An agent who belongs to no team has no colleagues: the attendance stays with them.
+func TestPresenceReaper_AgentWithoutTeamKeepsTheAttendance(t *testing.T) {
+	s := newTeamSweep(t, false)
+	s.presence.set(s.mate.ID, true)
+
+	assert.Zero(t, s.sweepPastGrace())
+	got := assignedTo(t, s.app, s.transfer.ID)
+	require.NotNil(t, got)
+	assert.Equal(t, s.agent.ID, *got)
+}
+
+// In a manual team the queue is how colleagues receive attendances, so it is used,
+// but only while someone is online to pick from it.
+func TestPresenceReaper_ManualTeamUsesTheQueueOnlyWithAColleagueOnline(t *testing.T) {
+	s := newTeamSweep(t, true)
+	require.NoError(t, s.app.DB.Model(&models.Team{}).Where("organization_id = ?", s.org.ID).
+		Update("assignment_strategy", models.AssignmentStrategyManual).Error)
+	var tr models.AgentTransfer
+	require.NoError(t, s.app.DB.First(&tr, "id = ?", s.transfer.ID).Error)
+	s.app.Assigner.InvalidateTeamCache(*tr.TeamID)
+
+	assert.Zero(t, s.sweepPastGrace())
+	assert.NotNil(t, assignedTo(t, s.app, s.transfer.ID))
+
+	s.presence.set(s.mate.ID, true)
+	assert.Equal(t, 1, s.sweepPastGrace())
+	assert.Nil(t, assignedTo(t, s.app, s.transfer.ID))
+	assert.NotNil(t, distributionAudit(t, s.app, s.transfer.ID, "returned_offline"))
 }

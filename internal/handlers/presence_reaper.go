@@ -89,11 +89,11 @@ type agentKey struct{ org, user uuid.UUID }
 // (see assignment.IsAgentEligible); the reaper only decides what happens to
 // ATTENDANCES ALREADY ASSIGNED to them. Reconnecting keeps everything. Past the
 // grace, only the attendances in which the customer is waiting are handed to the
-// team's distribution (or its queue); the ones in which the agent is waiting for
-// the customer stay with the agent, and the contact's carteira is never cleared,
-// so a seller who closes the laptop does not come back to an empty list. If one
-// of those customers writes later, the next sweep finds them waiting and hands
-// that attendance over then.
+// team's distribution, and only while a colleague is online to take them (a team
+// with manual distribution receives them in its queue). Everything else stays with
+// the agent, and the contact's carteira is never cleared, so a seller who closes the
+// laptop does not come back to an empty list. If a customer writes later, or a
+// colleague connects later, the next sweep hands that attendance over then.
 //
 // It works by periodic sweep rather than per-event timers so it also covers a
 // server restart. The disconnect clock is seeded from the persisted presence log
@@ -224,7 +224,10 @@ func (r *PresenceReaper) Sweep(now time.Time) int {
 		}
 		// The clock is kept: the attendances in which the agent waits for the customer
 		// stay with them, and if one of those customers writes, the next sweep moves it.
-		released += r.app.handOverWaitingAttendances(k.org, k.user, distEventReassignedOffline, distEventReturnedOffline)
+		// So do the waiting ones while no colleague is online: the queue would only take
+		// the customer from the one seller who answers them. They move on the first sweep
+		// after a colleague connects.
+		released += r.app.handOverWaitingAttendances(k.org, k.user, distEventReassignedOffline, distEventReturnedOffline, true)
 	}
 
 	// Forget agents with nothing assigned: nothing left to release.

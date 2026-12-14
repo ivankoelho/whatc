@@ -2866,7 +2866,7 @@
     "awayReassignAfter": "Return to the queue after (minutes)",
     "awayReassignAfterDesc": "Counted from the moment the agent marked away. Between 1 and 1440.",
     "offlineReleaseEnabled": "Redistribute conversations when an agent disconnects",
-    "offlineReleaseEnabledDesc": "On: if the agent stays disconnected past the time below, only the conversations in which the customer is waiting for a reply move to another agent of the team (or to the queue). The others stay with the agent and the customer's carteira is kept. With business hours on, only time inside business hours counts. Off: disconnecting never takes conversations from the agent.",
+    "offlineReleaseEnabledDesc": "On: if the agent stays disconnected past the time below, only the conversations in which the customer is waiting for a reply move to another agent of the team who is online (or to the queue, if the team distributes manually). With no colleague online, they stay with the agent until someone connects. The others also stay with the agent and the customer's carteira is kept. With business hours on, only time inside business hours counts. Off: disconnecting never takes conversations from the agent.",
     "offlineRelease": "Redistribute after a disconnection (minutes)",
     "offlineReleaseDesc": "How long an agent can stay disconnected (closed tab, dropped network, sleeping computer) before the conversations with a waiting customer are redistributed. Between 1 and 1440.",
     "businessHours": "Business Hours",

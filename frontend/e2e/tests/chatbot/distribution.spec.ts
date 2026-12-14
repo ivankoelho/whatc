@@ -80,9 +80,9 @@ async function seedTransfer(contactId: string, agentId: string | null): Promise<
 
 // Conversation visibility is strict: an attendance with no team is visible to nobody but
 // conversations:view_all. Put it in a team that holds the agents who must be able to act on it.
-async function shareTeam(transferId: string, agents: TestUserHandle[]): Promise<void> {
+async function shareTeam(transferId: string, agents: TestUserHandle[], strategy: 'round_robin' | 'manual' = 'round_robin'): Promise<void> {
   const teamResp = await admin.post('/api/teams', {
-    name: scope.name('shared-team'), description: 'distribution e2e', assignment_strategy: 'round_robin', is_active: true,
+    name: scope.name('shared-team'), description: 'distribution e2e', assignment_strategy: strategy, is_active: true,
   })
   expect(teamResp.ok(), await teamResp.text()).toBe(true)
   const teamId = (await teamResp.json()).data.team.id
@@ -274,8 +274,9 @@ test.describe('Disconnect grace period (60s)', () => {
     }
   })
 
-  test('staying disconnected past 60s returns the attendance to the queue', async ({ browser }) => {
+  test('staying disconnected past 60s returns the attendance to a manual team\'s queue while a colleague is online', async ({ browser }) => {
     const agent = await makeAgent('grace-return')
+    const colleague = await makeAgent('grace-colleague')
     const contactId = await newContact('grace-return')
     // The customer is waiting for a reply: only such attendances leave on a disconnection.
     await execSQL(`
@@ -283,21 +284,29 @@ test.describe('Disconnect grace period (60s)', () => {
       VALUES (gen_random_uuid(), '${orgId}', '${accountName}', '${contactId}', 'incoming', 'text', 'still there?', 'delivered', NOW() - INTERVAL '1 minute', NOW())`)
     const transferId = await seedTransfer(contactId, agent.user.id)
 
-    const session = await connectAgent(browser, agent)
-    await session.context.close()
-    const disconnectedAt = Date.now()
+    // Without a colleague online it would stay with the agent; a manual team receives it in its queue.
+    await shareTeam(transferId, [agent, colleague], 'manual')
 
-    await new Promise((r) => setTimeout(r, 40_000))
-    expect(await transferAgent(transferId), 'not returned before the grace period').toBe(agent.user.id)
+    const colleagueSession = await connectAgent(browser, colleague)
+    try {
+      const session = await connectAgent(browser, agent)
+      await session.context.close()
+      const disconnectedAt = Date.now()
 
-    await expect.poll(() => transferAgent(transferId), { timeout: 60_000, intervals: [2_000] }).toBeNull()
-    const elapsed = (Date.now() - disconnectedAt) / 1000
-    expect(elapsed).toBeGreaterThanOrEqual(55)
-    expect(elapsed).toBeLessThan(85)
+      await new Promise((r) => setTimeout(r, 40_000))
+      expect(await transferAgent(transferId), 'not returned before the grace period').toBe(agent.user.id)
 
-    // The attendance is still open (back in the queue), not closed.
-    const rows = await execSQL(`SELECT status FROM agent_transfers WHERE id = '${transferId}'`)
-    expect(rows[0]!.status).toBe('active')
+      await expect.poll(() => transferAgent(transferId), { timeout: 60_000, intervals: [2_000] }).toBeNull()
+      const elapsed = (Date.now() - disconnectedAt) / 1000
+      expect(elapsed).toBeGreaterThanOrEqual(55)
+      expect(elapsed).toBeLessThan(85)
+
+      // The attendance is still open (back in the queue), not closed.
+      const rows = await execSQL(`SELECT status FROM agent_transfers WHERE id = '${transferId}'`)
+      expect(rows[0]!.status).toBe('active')
+    } finally {
+      await colleagueSession.context.close()
+    }
   })
 })
 

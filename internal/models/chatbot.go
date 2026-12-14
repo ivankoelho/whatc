@@ -36,13 +36,14 @@ type AgentAssignmentConfig struct {
 	AwayReassignEnabled   bool `gorm:"column:away_reassign_enabled;not null;default:false" json:"away_reassign_enabled"`
 	AwayReassignAfterMins int  `gorm:"column:away_reassign_after_mins;not null;default:10" json:"away_reassign_after_mins"`
 	// OfflineReleaseAfterMins is how long an agent may stay DISCONNECTED (closed tab, dropped
-	// network, sleeping laptop) before their attendances go back to the queue. Independent of
-	// the away tolerance above. Default 1 = the original fixed 60 s window.
+	// network, sleeping laptop) before the attendances with a waiting customer are handed
+	// over. Independent of the away tolerance above. Default 1 = the original fixed 60 s window.
 	OfflineReleaseAfterMins int `gorm:"column:offline_release_after_mins;not null;default:1" json:"offline_release_after_mins"`
 	// OfflineReleaseEnabled is the organization's switch for the offline release as a whole.
 	// On (the default, and the state of every existing organization): an agent disconnected
 	// past OfflineReleaseAfterMins loses only the attendances in which the customer is
-	// waiting. Off: being disconnected never takes an attendance from the agent; only a
+	// waiting, and only while a colleague is online to take them. Off: being
+	// disconnected never takes an attendance from the agent; only a
 	// person (or the away tolerance) does.
 	OfflineReleaseEnabled bool `gorm:"column:offline_release_enabled;not null;default:true" json:"offline_release_enabled"`
 }

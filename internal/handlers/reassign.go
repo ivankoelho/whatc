@@ -88,15 +88,37 @@ func (a *App) agentHomeTeam(agentID uuid.UUID) (uuid.UUID, bool) {
 	return uuid.Nil, false
 }
 
+// hasColleagueFor reports whether someone else in the attendance's team (or, when it
+// has none, in the agent's own team) could receive it right now: active, available
+// and connected, the rule every assignment uses.
+func (a *App) hasColleagueFor(t *models.AgentTransfer, agentID uuid.UUID) bool {
+	if a.Assigner == nil {
+		return false
+	}
+	var teamID uuid.UUID
+	if t.TeamID != nil {
+		teamID = *t.TeamID
+	} else if home, ok := a.agentHomeTeam(agentID); ok {
+		teamID = home
+	} else {
+		return false
+	}
+	return len(a.Assigner.GetAvailableAgents(teamID, t.OrganizationID, []uuid.UUID{agentID})) > 0
+}
+
 // handOverWaitingAttendances moves, of one agent's active attendances, only those
 // in which the customer is waiting, through the team's distribution
 // (reassignAwayTransfer). The others stay with the agent and the carteira is kept.
-// It returns how many were moved.
-func (a *App) handOverWaitingAttendances(orgID, agentID uuid.UUID, toAgentEvent, toQueueEvent string) int {
+// With onlyToColleague, an attendance nobody in the team could take over right now
+// also stays (hasColleagueFor). It returns how many were moved.
+func (a *App) handOverWaitingAttendances(orgID, agentID uuid.UUID, toAgentEvent, toQueueEvent string, onlyToColleague bool) int {
 	moved := 0
 	for _, id := range a.customerWaitingTransferIDs(orgID, agentID) {
 		var t models.AgentTransfer
 		if err := a.DB.Preload("Contact").First(&t, "id = ?", id).Error; err != nil {
+			continue
+		}
+		if onlyToColleague && !a.hasColleagueFor(&t, agentID) {
 			continue
 		}
 		if a.reassignAwayTransfer(&t, agentID, toAgentEvent, toQueueEvent) {

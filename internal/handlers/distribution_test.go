@@ -380,6 +380,7 @@ func TestDistributionAudit_ReaperReleaseIsASystemEvent(t *testing.T) {
 	org := testutil.CreateTestOrganization(t, app.DB)
 	account := testutil.CreateTestWhatsAppAccount(t, app.DB, org.ID)
 	agent := createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, agent.ID)
 	tr := waitingTransfer(t, app, org.ID, account.Name, agent.ID)
 
 	presence := newFakePresence()
@@ -403,6 +404,7 @@ func TestDistributionRealtime_ClaimAndReleaseReachEveryClient(t *testing.T) {
 	hub, clients := hubWithClients(t, org.ID, 3)
 	app.WSHub = hub
 	agent := createTestAgent(t, app, org.ID)
+	queueTeam(t, app, org.ID, agent.ID)
 	c := testutil.CreateTestContact(t, app.DB, org.ID)
 	// The customer is waiting: only such attendances leave on a disconnection.
 	createTestMessage(t, app, org.ID, c.ID, models.DirectionIncoming, time.Now().Add(-time.Minute))
