@@ -96,7 +96,7 @@ alternativa é a VoiceCorp oferecer push próprio, ou o servidor passar a transp
 | Fabricante matar o app e atrasar o push | Medir por aparelho no piloto; orientar a bateria |
 | Atender demora: a página precisa abrir | Medir na etapa 2; se passar de 3 s, mídia nativa |
 | Reinício do servidor durante o toque | Aquela chamada se perde no celular; sessões voltam sozinhas |
-| 4G sem caminho direto para a voz | TURN, já previsto na configuração do ramal |
+| 4G sem caminho direto para a voz | Servidor TURN: o telefone já usa os servidores ICE configurados no whatc |
 
 ## Fora de escopo
 
