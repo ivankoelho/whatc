@@ -197,7 +197,7 @@ export const navigationSections: NavSection[] = [
         path: '/settings',
         icon: Settings,
         permission: 'settings.general',
-        childPermissions: ['settings.general', 'settings.chatbot', 'accounts', 'contacts', 'canned_responses', 'tags', 'teams', 'users', 'roles', 'api_keys', 'webhooks', 'custom_actions', 'occurrences.stages', 'occurrences.categories', 'occurrences.what_happened', 'occurrences.processes', 'occurrences.sla_policies', 'units', 'departments', 'settings.sso', 'audit_logs'],
+        childPermissions: ['settings.general', 'settings.chatbot', 'accounts', 'contacts', 'canned_responses', 'tags', 'teams', 'users', 'roles', 'api_keys', 'webhooks', 'custom_actions', 'occurrences.stages', 'occurrences.categories', 'occurrences.what_happened', 'occurrences.processes', 'occurrences.sla_policies', 'units', 'departments', 'settings.sso', 'audit_logs', 'sip_extensions'],
         groups: [
           {
             label: 'nav.groupOrganization',
@@ -234,7 +234,7 @@ export const navigationSections: NavSection[] = [
           {
             label: 'nav.groupIntegrations',
             items: [
-              { name: 'nav.groupIntegrations', path: '/settings/integrations', icon: Key, childPermissions: ['settings.chatbot', 'api_keys', 'webhooks', 'custom_actions'] }
+              { name: 'nav.groupIntegrations', path: '/settings/integrations', icon: Key, childPermissions: ['settings.chatbot', 'api_keys', 'webhooks', 'custom_actions', 'sip_extensions'] }
             ]
           }
         ]

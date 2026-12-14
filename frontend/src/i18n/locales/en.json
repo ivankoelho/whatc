@@ -4614,6 +4614,10 @@
     "disconnectedByClient": "Client",
     "disconnectedByAgent": "Agent",
     "disconnectedBySystem": "System",
+    "channelPhone": "Phone",
+    "filterByChannel": "Filter by channel",
+    "allChannels": "All channels",
+    "unknownOutcome": "Unknown outcome",
     "hold": "Hold",
     "resume": "Resume",
     "onHold": "On Hold",
@@ -5272,6 +5276,14 @@
         "label": "Call transfers",
         "description": "Calls forwarded between agents."
       },
+      "sip_calls": {
+        "label": "Phone",
+        "description": "Phone calls in the browser."
+      },
+      "sip_extensions": {
+        "label": "Phone extensions",
+        "description": "Registration of the agents' extensions."
+      },
       "outgoing_calls": {
         "label": "Outgoing calls",
         "description": "Calls started by agents."
@@ -5794,6 +5806,26 @@
         "label": "Manage call transfers",
         "description": "Accept and handle transferred calls."
       },
+      "sip_calls_read": {
+        "label": "Use the phone and receive calls",
+        "description": "Connect your own extension and answer phone calls."
+      },
+      "sip_calls_write": {
+        "label": "Make phone calls",
+        "description": "Dial phone numbers."
+      },
+      "sip_extensions_read": {
+        "label": "View extensions",
+        "description": "See the registered extensions, without passwords."
+      },
+      "sip_extensions_write": {
+        "label": "Create and edit extensions",
+        "description": "Register extensions and change passwords."
+      },
+      "sip_extensions_delete": {
+        "label": "Delete extensions",
+        "description": "Remove extensions from agents."
+      },
       "outgoing_calls_read": {
         "label": "View outgoing calls",
         "description": "Look up the progress of started calls."
@@ -5946,13 +5978,67 @@
   },
   "phone": {
     "notConfiguredTitle": "Phone not set up yet",
-    "notConfiguredAgent": "The VoIP dialer turns on once an administrator connects the telephony provider.",
-    "notConfiguredAdmin": "Connect the VoIP (SIP) telephony provider to enable calls. The integration lands once the provider validation is done.",
-    "configPath": "Settings → Integrations → Telephony (VoIP)",
+    "notConfiguredAgent": "Ask an administrator to register your extension.",
+    "notConfiguredAdmin": "Register the extension of each agent to enable calls.",
+    "configPath": "Settings → Integrations → Telephony",
     "numberLabel": "Phone number",
     "numberPlaceholder": "Enter a number",
     "backspace": "Delete last digit",
     "keypad": "Dial pad",
-    "call": "Call"
+    "call": "Call",
+    "status": {
+      "connecting": "Connecting the extension…",
+      "registered": "Extension connected",
+      "refused": "The provider refused the extension: check the number and password with an administrator",
+      "reconnecting": "No connection to the provider, trying again…",
+      "offline": "Extension disconnected",
+      "other_tab": "Extension active in another tab",
+      "unsupported": "This browser cannot use the phone. Update it or use Chrome or Edge"
+    },
+    "state": {
+      "dialing": "Dialing…",
+      "ringing": "Ringing…",
+      "incoming": "Incoming call",
+      "connecting": "Connecting…",
+      "active": "On a call"
+    },
+    "panelTitle": "Phone call",
+    "unknownNumber": "Unknown number",
+    "answer": "Answer",
+    "reject": "Decline",
+    "callByPhone": "Call by phone",
+    "busyOtherCall": "You are already on another call. End it before starting this one.",
+    "providerEnded": "The provider ended the call",
+    "callFailed": "The call could not be completed",
+    "noMicrophone": "Allow the microphone in the browser to use the phone",
+    "audioBlocked": "The browser blocked the call audio. Click the page and call again"
+  },
+  "sipExtensions": {
+    "tab": "Telephony",
+    "title": "Telephony",
+    "subtitle": "Extensions used for phone calls in the browser",
+    "cardTitle": "Extensions",
+    "cardDesc": "Each agent uses their own extension. The password is encrypted and never shown again. Limit destinations and spending in the provider panel.",
+    "add": "Add extension",
+    "edit": "Edit extension",
+    "formDesc": "Extension details at the telephony provider.",
+    "user": "Agent",
+    "userPlaceholder": "Choose the agent",
+    "extension": "Extension",
+    "password": "Extension password",
+    "passwordKeep": "Keep the current one",
+    "wssUrl": "Server (WSS)",
+    "domain": "Domain",
+    "displayName": "Display name (optional)",
+    "enabled": "Enabled",
+    "empty": "No extensions yet",
+    "emptyDesc": "Register the first extension to give an agent the phone.",
+    "fillRequired": "Fill in agent, extension, server, domain and password",
+    "saved": "Extension saved. The agent needs to reload the page.",
+    "saveFailed": "The extension could not be saved",
+    "deleteFailed": "The extension could not be deleted",
+    "usersFailed": "The users could not be loaded",
+    "deleteTitle": "Delete extension",
+    "deleteWarning": "The agent can no longer make or receive phone calls. The history is kept."
   }
 }

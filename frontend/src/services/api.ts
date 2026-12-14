@@ -1447,6 +1447,9 @@ export interface CallLog {
   ended_at?: string
   disconnected_by?: 'client' | 'agent' | 'system'
   error_message?: string
+  channel?: 'whatsapp' | 'sip'
+  outcome_reason?: string
+  duration_known?: boolean
   recording_s3_key?: string
   recording_duration?: number
   contact?: {
@@ -1600,6 +1603,48 @@ export interface CallPermission {
   requested_at: string
   responded_at?: string
   expires_at?: string
+}
+
+// Softphone
+export interface SipExtension {
+  id: string
+  user_id: string
+  user_name: string
+  wss_url: string
+  domain: string
+  username: string
+  display_name: string
+  enabled: boolean
+}
+
+export type SipExtensionInput = Omit<SipExtension, 'id' | 'user_name'> & { password: string }
+
+export interface SipConfig {
+  configured: boolean
+  wss_url: string
+  domain: string
+  username: string
+  password: string
+  display_name: string
+}
+
+export interface SipCallEvent {
+  status: 'ringing' | 'answered' | 'completed' | 'rejected' | 'missed' | 'failed'
+  disconnected_by?: 'client' | 'agent' | 'system'
+  outcome_reason?: 'cancelled' | 'busy'
+  error_message?: string
+}
+
+export const softphoneService = {
+  config: () => api.get<ApiEnvelope<SipConfig>>('/sip/config'),
+  createCall: (data: { client_call_ref: string; direction: 'incoming' | 'outgoing'; phone: string; provider_call_id?: string; contact_id?: string }) =>
+    api.post<ApiEnvelope<{ id: string }>>('/sip/calls', data),
+  updateCall: (id: string, data: SipCallEvent) => api.put(`/sip/calls/${id}`, data),
+  heartbeat: (id: string) => api.post(`/sip/calls/${id}/heartbeat`, {}),
+  listExtensions: () => api.get<ApiEnvelope<{ extensions: SipExtension[] }>>('/sip/extensions'),
+  createExtension: (data: SipExtensionInput) => api.post<ApiEnvelope<SipExtension>>('/sip/extensions', data),
+  updateExtension: (id: string, data: SipExtensionInput) => api.put<ApiEnvelope<SipExtension>>(`/sip/extensions/${id}`, data),
+  deleteExtension: (id: string) => api.delete(`/sip/extensions/${id}`),
 }
 
 export const outgoingCallsService = {

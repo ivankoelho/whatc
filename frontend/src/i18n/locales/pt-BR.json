@@ -4603,6 +4603,10 @@
     "disconnectedByClient": "Cliente",
     "disconnectedByAgent": "Agente",
     "disconnectedBySystem": "Sistema",
+    "channelPhone": "Telefone",
+    "filterByChannel": "Filtrar por canal",
+    "allChannels": "Todos os canais",
+    "unknownOutcome": "Desfecho desconhecido",
     "hold": "Em espera",
     "resume": "Retomar",
     "onHold": "Em espera",
@@ -5261,6 +5265,14 @@
         "label": "Transferência de chamadas",
         "description": "Chamadas encaminhadas entre atendentes."
       },
+      "sip_calls": {
+        "label": "Telefone",
+        "description": "Ligações telefônicas pelo navegador."
+      },
+      "sip_extensions": {
+        "label": "Ramais de telefone",
+        "description": "Cadastro dos ramais dos atendentes."
+      },
       "outgoing_calls": {
         "label": "Chamadas ativas",
         "description": "Chamadas iniciadas pelos atendentes."
@@ -5783,6 +5795,26 @@
         "label": "Gerenciar transferências de chamadas",
         "description": "Aceitar e conduzir chamadas transferidas."
       },
+      "sip_calls_read": {
+        "label": "Usar o telefone e receber ligações",
+        "description": "Conectar o próprio ramal e atender ligações telefônicas."
+      },
+      "sip_calls_write": {
+        "label": "Fazer ligações telefônicas",
+        "description": "Discar para números de telefone."
+      },
+      "sip_extensions_read": {
+        "label": "Visualizar ramais",
+        "description": "Consultar os ramais cadastrados, sem as senhas."
+      },
+      "sip_extensions_write": {
+        "label": "Criar e editar ramais",
+        "description": "Cadastrar ramais e trocar senhas."
+      },
+      "sip_extensions_delete": {
+        "label": "Excluir ramais",
+        "description": "Remover ramais dos atendentes."
+      },
       "outgoing_calls_read": {
         "label": "Visualizar chamadas ativas",
         "description": "Consultar o andamento das chamadas iniciadas."
@@ -5935,13 +5967,67 @@
   },
   "phone": {
     "notConfiguredTitle": "Telefone ainda não configurado",
-    "notConfiguredAgent": "O discador VoIP será liberado quando o administrador conectar o provedor de telefonia.",
-    "notConfiguredAdmin": "Conecte o provedor de telefonia VoIP (SIP) para liberar as ligações. A integração entra quando a validação do provedor for concluída.",
-    "configPath": "Configurações → Integrações → Telefonia (VoIP)",
+    "notConfiguredAgent": "Peça ao administrador para cadastrar o seu ramal.",
+    "notConfiguredAdmin": "Cadastre o ramal de cada atendente para liberar as ligações.",
+    "configPath": "Configurações → Integrações → Telefonia",
     "numberLabel": "Número de telefone",
     "numberPlaceholder": "Digite um número",
     "backspace": "Apagar último dígito",
     "keypad": "Teclado numérico",
-    "call": "Ligar"
+    "call": "Ligar",
+    "status": {
+      "connecting": "Conectando o ramal…",
+      "registered": "Ramal conectado",
+      "refused": "O provedor recusou o ramal: confira o número e a senha com o administrador",
+      "reconnecting": "Sem conexão com o provedor, tentando de novo…",
+      "offline": "Ramal desconectado",
+      "other_tab": "Ramal ativo em outra aba",
+      "unsupported": "Este navegador não permite usar o telefone. Atualize-o ou use o Chrome ou o Edge"
+    },
+    "state": {
+      "dialing": "Ligando…",
+      "ringing": "Chamando…",
+      "incoming": "Chamada recebida",
+      "connecting": "Conectando…",
+      "active": "Em ligação"
+    },
+    "panelTitle": "Ligação telefônica",
+    "unknownNumber": "Número não identificado",
+    "answer": "Atender",
+    "reject": "Recusar",
+    "callByPhone": "Ligar por telefone",
+    "busyOtherCall": "Você já está em outra ligação. Encerre-a antes de começar esta.",
+    "providerEnded": "O provedor encerrou a ligação",
+    "callFailed": "Não foi possível completar a ligação",
+    "noMicrophone": "Libere o microfone no navegador para usar o telefone",
+    "audioBlocked": "O navegador bloqueou o áudio da ligação. Clique na página e ligue de novo"
+  },
+  "sipExtensions": {
+    "tab": "Telefonia",
+    "title": "Telefonia",
+    "subtitle": "Ramais usados nas ligações telefônicas pelo navegador",
+    "cardTitle": "Ramais",
+    "cardDesc": "Cada atendente usa o próprio ramal. A senha fica criptografada e nunca é exibida de novo. Limite destinos e gastos no painel do provedor.",
+    "add": "Adicionar ramal",
+    "edit": "Editar ramal",
+    "formDesc": "Dados do ramal no provedor de telefonia.",
+    "user": "Atendente",
+    "userPlaceholder": "Escolha o atendente",
+    "extension": "Ramal",
+    "password": "Senha do ramal",
+    "passwordKeep": "Manter a atual",
+    "wssUrl": "Servidor (WSS)",
+    "domain": "Domínio",
+    "displayName": "Nome exibido (opcional)",
+    "enabled": "Ativo",
+    "empty": "Nenhum ramal cadastrado",
+    "emptyDesc": "Cadastre o primeiro ramal para liberar o telefone a um atendente.",
+    "fillRequired": "Preencha atendente, ramal, servidor, domínio e senha",
+    "saved": "Ramal salvo. O atendente precisa recarregar a página.",
+    "saveFailed": "Não foi possível salvar o ramal",
+    "deleteFailed": "Não foi possível excluir o ramal",
+    "usersFailed": "Não foi possível carregar os usuários",
+    "deleteTitle": "Excluir ramal",
+    "deleteWarning": "O atendente deixa de ligar e receber ligações por telefone. O histórico é mantido."
   }
 }

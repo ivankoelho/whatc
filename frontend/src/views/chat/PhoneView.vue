@@ -1,22 +1,21 @@
 <script setup lang="ts">
 // "Telefone" tab next to Conversas: the VoIP dialer's place in the app.
-// ponytail: UI shell only — no SIP connection. The browser softphone (JsSIP,
-// one extension per agent) is blocked on the phase-0 spike, which waits for
-// the provider's name (docs/superpowers/specs/2026-10-11-sip-softphone-*.md);
-// no softphone product code before that report. Until then the call button
-// stays disabled and the page says why; wiring it is phase 1.
+// The call itself lives in the softphone store (SoftphonePanel shows it on any page);
+// here the agent only types the number and sees whether the extension is ready.
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
+import { useSoftphoneStore } from '@/stores/softphone'
 import { Button } from '@/components/ui/button'
 import { Phone, Delete, Settings2, PhoneOff } from 'lucide-vue-next'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
-const isAdmin = computed(() => !!authStore.user?.is_super_admin || authStore.hasPermission('settings.general', 'write'))
+const isAdmin = computed(() => !!authStore.user?.is_super_admin || authStore.hasPermission('sip_extensions', 'write'))
 
-// Not connected until an administrator configures the provider (phase 1).
-const configured = false
+const softphone = useSoftphoneStore()
+const configured = computed(() => softphone.status !== 'none')
+const ready = computed(() => softphone.canDial && softphone.callState === 'idle')
 
 const number = ref('')
 const KEYS: { digit: string; letters: string }[] = [
@@ -59,6 +58,16 @@ function onInput(e: Event) {
         </div>
       </div>
 
+      <p
+        v-else
+        class="mb-4 flex items-center justify-center gap-2 text-sm text-muted-foreground"
+        role="status"
+        data-testid="softphone-status"
+      >
+        <span class="h-2 w-2 rounded-full" :class="softphone.status === 'registered' ? 'bg-emerald-500' : 'bg-amber-500'" aria-hidden="true" />
+        {{ t(`phone.status.${softphone.status}`) }}
+      </p>
+
       <div class="rounded-3xl bg-card p-6 shadow-lg ring-1 ring-black/5 dark:ring-white/10">
         <label class="sr-only" for="dialer-number">{{ t('phone.numberLabel') }}</label>
         <div class="flex items-center gap-2 border-b pb-4">
@@ -70,6 +79,7 @@ function onInput(e: Event) {
             :placeholder="t('phone.numberPlaceholder')"
             class="h-12 min-w-0 flex-1 bg-transparent text-center text-[26px] font-semibold tracking-wider text-foreground placeholder:text-base placeholder:font-normal placeholder:tracking-normal placeholder:text-muted-foreground focus:outline-none"
             @input="onInput"
+            @keydown.enter="ready && softphone.dial(number)"
           >
           <button
             type="button"
@@ -100,9 +110,10 @@ function onInput(e: Event) {
           <Button
             size="lg"
             class="h-16 w-16 rounded-full bg-emerald-600 p-0 text-white hover:bg-emerald-700"
-            :disabled="!configured || !number"
+            :disabled="!ready || !number"
             :aria-label="t('phone.call')"
             :title="configured ? t('phone.call') : t('phone.notConfiguredTitle')"
+            @click="softphone.dial(number)"
           >
             <Phone class="h-6 w-6" aria-hidden="true" />
           </Button>

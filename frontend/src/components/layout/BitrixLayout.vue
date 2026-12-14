@@ -19,6 +19,7 @@ import WallpaperPicker from './WallpaperPicker.vue'
 import HeaderTools from './HeaderTools.vue'
 import HeaderClock from './HeaderClock.vue'
 import ActiveCallPanel from '@/components/calling/ActiveCallPanel.vue'
+import SoftphonePanel from '@/components/calling/SoftphonePanel.vue'
 import MobileTabBar from './MobileTabBar.vue'
 import { ScrollToTop } from '@/components/shared'
 import { navigationSections, type NavSection, type NavItem } from './navigation'
@@ -331,6 +332,7 @@ const handleLogout = async () => {
           </Transition>
         </RouterView>
         <ActiveCallPanel />
+        <SoftphonePanel />
         <ScrollToTop />
       </main>
     </div>

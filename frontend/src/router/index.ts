@@ -382,7 +382,7 @@ const router = createRouter({
           path: 'settings/integrations',
           name: 'settings-integrations',
           component: () => import('@/views/settings/IntegrationsSettingsHubView.vue'),
-          meta: { anyPermission: ['api_keys', 'webhooks', 'custom_actions'] }
+          meta: { anyPermission: ['api_keys', 'webhooks', 'custom_actions', 'sip_extensions'] }
         },
         {
           path: 'settings/api-keys',
@@ -549,6 +549,7 @@ const navigationOrder = [
     { path: '/settings/integrations', permission: 'api_keys' },
     { path: '/settings/integrations', permission: 'webhooks' },
     { path: '/settings/integrations', permission: 'custom_actions' },
+    { path: '/settings/integrations', permission: 'sip_extensions' },
     { path: '/settings/occurrences', permission: 'occurrences.stages' },
     { path: '/settings', permission: 'units' },
     { path: '/settings', permission: 'departments' },

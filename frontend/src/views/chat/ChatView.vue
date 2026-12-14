@@ -70,6 +70,7 @@ import {
   MoreVertical,
   Phone,
   PhoneCall,
+  PhoneOutgoing,
   Check,
   CheckCheck,
   Clock,
@@ -115,6 +116,7 @@ import MediaViewerDialog from '@/components/chat/MediaViewerDialog.vue'
 import ContactInfoPanel from '@/components/chat/ContactInfoPanel.vue'
 import ConversationNotes from '@/components/chat/ConversationNotes.vue'
 import CallButton from '@/components/calling/CallButton.vue'
+import { useSoftphoneStore } from '@/stores/softphone'
 import { useNotesStore } from '@/stores/notes'
 import { useHeaderMedia } from '@/composables/useHeaderMedia'
 import { useTypingNotifier } from '@/composables/useTypingNotifier'
@@ -251,6 +253,13 @@ const orgAccounts = ref<any[]>([])
 const isBusinessCallingEnabled = computed(() =>
   orgAccounts.value.find(account => account.name === selectedAccount.value)?.business_calling_enabled === true
 )
+
+// Phone call to the contact. Hidden when the organization masks numbers: only digits can be dialed.
+const softphone = useSoftphoneStore()
+const phoneNumberToDial = computed(() => {
+  const phone = contactsStore.currentContact?.phone_number ?? ''
+  return softphone.canDial && /^\+?\d{8,15}$/.test(phone) ? phone : ''
+})
 
 // File upload state
 const fileInputRef = ref<HTMLInputElement | null>(null)
@@ -2276,6 +2285,14 @@ async function sendMediaMessage() {
               :contact-name="contactsStore.currentContact.name || contactsStore.currentContact.phone_number"
               :whatsapp-account="selectedAccount"
             />
+            <Tooltip v-if="phoneNumberToDial">
+              <TooltipTrigger as-child>
+                <Button variant="ghost" size="icon" class="h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100" :disabled="softphone.callState !== 'idle'" :aria-label="$t('phone.callByPhone')" data-testid="chat-phone-call" @click="softphone.dial(phoneNumberToDial, { name: contactsStore.currentContact.name, contactId: contactsStore.currentContact.id })">
+                  <PhoneOutgoing class="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{{ $t('phone.callByPhone') }}</TooltipContent>
+            </Tooltip>
             <Tooltip v-if="canAssignContacts">
               <TooltipTrigger as-child>
                 <Button variant="ghost" size="icon" class="h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100" :aria-label="$t('chat.assignToAgent')" @click="isAssignDialogOpen = true">
