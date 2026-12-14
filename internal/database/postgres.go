@@ -141,6 +141,7 @@ func GetMigrationModels() []MigrationModel {
 		{"CallTransfer", &models.CallTransfer{}},
 		{"CallPermission", &models.CallPermission{}},
 		{"SIPExtension", &models.SIPExtension{}},
+		{"SIPDevice", &models.SIPDevice{}},
 
 		// CRM de ocorrências
 		{"OccurrenceStage", &models.OccurrenceStage{}},

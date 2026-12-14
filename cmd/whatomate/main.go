@@ -20,6 +20,7 @@ import (
 	"github.com/shridarpatil/whatomate/internal/frontend"
 	"github.com/shridarpatil/whatomate/internal/handlers"
 	"github.com/shridarpatil/whatomate/internal/middleware"
+	"github.com/shridarpatil/whatomate/internal/push"
 	"github.com/shridarpatil/whatomate/internal/queue"
 	"github.com/shridarpatil/whatomate/internal/storage"
 	"github.com/shridarpatil/whatomate/internal/tts"
@@ -393,6 +394,16 @@ func runServer(args []string) {
 	calling.SetAudioGate(app.AudioGate())
 	app.AudioGate().Refresh()
 
+	// Push to the Android app. A wrong file is a configuration mistake, not a reason to stay down.
+	if file := cfg.Push.FCMCredentialsFile; file != "" {
+		if fcm, err := push.NewFCM(file); err != nil {
+			lo.Error("Push is NOT configured: phones will not ring", "error", err)
+		} else {
+			app.SIPGateway = handlers.NewSIPGateway(app, fcm, nil)
+			lo.Info("Softphone gateway configured")
+		}
+	}
+
 	// Antimalware engine (clamd on the private network). Without an address nothing can be cleared, so
 	// every scan-gated file stays closed: say so loudly instead of failing quietly.
 	if cfg.Antimalware.Address != "" {
@@ -513,6 +524,15 @@ func runServer(args []string) {
 	// Softphone calls whose browser went silent
 	go app.RunSIPCallReaper(notifierCtx, time.Minute)
 
+	// Android app: holds the extensions of who has it, to ring phones with the app closed
+	sipGatewayDone := make(chan struct{})
+	go func() {
+		defer close(sipGatewayDone)
+		if app.SIPGateway != nil {
+			app.SIPGateway.Run(notifierCtx)
+		}
+	}()
+
 	// Start presence reaper (sweeps every 10s; grace is 60s)
 	presenceCtx, presenceCancel := context.WithCancel(context.Background())
 	go presenceReaper.Start(presenceCtx)
@@ -578,6 +598,7 @@ func runServer(args []string) {
 	chatFilesCancel()
 	fileScanCancel()
 	notifierCancel()
+	<-sipGatewayDone
 	slaProcessor.Stop()
 	presenceCancel()
 	presenceReaper.Stop()
@@ -1396,6 +1417,11 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	g.GET("/api/sip/config", app.GetSIPConfig)
 	g.GET("/api/sip/contacts", app.ListSIPContacts)
 	g.POST("/api/sip/calls", app.CreateSIPCall)
+	g.POST("/api/sip/devices", app.RegisterSIPDevice)
+	g.DELETE("/api/sip/devices/{id}", app.DeleteSIPDevice)
+	g.GET("/api/sip/offers/{id}", app.GetSIPOffer)
+	g.POST("/api/sip/offers/{id}/answer", app.AnswerSIPOffer)
+	g.POST("/api/sip/offers/{id}/hangup", app.HangupSIPOffer)
 	g.PUT("/api/sip/calls/{id}", app.UpdateSIPCall)
 	g.POST("/api/sip/calls/{id}/heartbeat", app.HeartbeatSIPCall)
 	g.GET("/api/sip/server", app.GetSIPServer)

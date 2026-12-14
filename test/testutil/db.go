@@ -172,6 +172,7 @@ func runMigrations(db *gorm.DB) error {
 		&models.CallTransfer{},
 		&models.CallPermission{},
 		&models.SIPExtension{},
+		&models.SIPDevice{},
 		// CRM de ocorrências
 		&models.OccurrenceStage{},
 		&models.OccurrenceParticipant{},
