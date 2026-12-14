@@ -1,6 +1,7 @@
 # App Android com telefone que toca fechado — design
 
-Data: 2026-12-14 · Situação: **proposta, aguardando aprovação**. Nada implementado.
+Data: 2026-12-14 · Situação: etapa 0 **aprovada** (3 de 3 chamadas atendidas com a VoiceCorp;
+ver `../spikes/android-phase0/README.md`). Etapas 1 a 3 aguardam autorização.
 
 ## Objetivo
 
