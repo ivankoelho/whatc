@@ -316,6 +316,51 @@ func (a *App) GetSIPConfig(r *fastglue.Request) error {
 	})
 }
 
+// sipContact is a colleague who can be called on their extension.
+type sipContact struct {
+	UserID     uuid.UUID  `json:"user_id"`
+	Name       string     `json:"name"`
+	Extension  string     `json:"extension"`
+	UnitID     *uuid.UUID `json:"unit_id"`
+	Unit       string     `json:"unit"`
+	Department string     `json:"department"`
+	Online     bool       `json:"online" gorm:"-"`
+}
+
+// ListSIPContacts returns the colleagues with a working extension, and the caller's own
+// unit so the screen can start with the people who work next to them.
+func (a *App) ListSIPContacts(r *fastglue.Request) error {
+	orgID, userID, err := a.requireAuth(r, models.ResourceSIPCalls, models.ActionRead)
+	if err != nil {
+		return nil
+	}
+	// Units and departments are matched by organization: a guest from another one has none here.
+	var people []sipContact
+	if err := a.DB.Table("users u").
+		Select(`u.id AS user_id, u.full_name AS name, COALESCE(e.username, '') AS extension,
+			un.id AS unit_id, COALESCE(un.name, '') AS unit, COALESCE(d.name, '') AS department`).
+		Joins("JOIN user_organizations uo ON uo.user_id = u.id AND uo.organization_id = ? AND uo.deleted_at IS NULL", orgID).
+		Joins("LEFT JOIN sip_extensions e ON e.user_id = u.id AND e.organization_id = ? AND e.enabled AND e.password <> '' AND e.deleted_at IS NULL", orgID).
+		Joins("LEFT JOIN units un ON un.id = u.unit_id AND un.organization_id = ? AND un.deleted_at IS NULL", orgID).
+		Joins("LEFT JOIN departments d ON d.id = u.department_id AND d.organization_id = ? AND d.deleted_at IS NULL", orgID).
+		Where("u.deleted_at IS NULL AND u.is_active AND (e.id IS NOT NULL OR u.id = ?)", userID).
+		Order("u.full_name ASC").Scan(&people).Error; err != nil {
+		a.Log.Error("Failed to list softphone contacts", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to load contacts", nil, "")
+	}
+	contacts := make([]sipContact, 0, len(people))
+	var unitID *uuid.UUID
+	for _, p := range people {
+		if p.UserID == userID {
+			unitID = p.UnitID
+			continue
+		}
+		p.Online = a.WSHub != nil && a.WSHub.IsUserOnline(orgID, p.UserID)
+		contacts = append(contacts, p)
+	}
+	return r.SendEnvelope(map[string]any{"unit_id": unitID, "contacts": contacts})
+}
+
 // enabledSIPExtension returns the user's enabled extension, or nil when there is none.
 func (a *App) enabledSIPExtension(orgID, userID uuid.UUID) (*models.SIPExtension, error) {
 	var rows []models.SIPExtension

@@ -36,7 +36,7 @@ defineProps<{
       >
         <component :is="icon" class="h-4 w-4 text-white" />
       </div>
-      <div class="min-w-0 flex-1">
+      <div class="min-w-0 flex-1 max-md:min-w-[11rem]">
         <h1 class="text-xl font-semibold text-white light:text-gray-900">{{ title }}</h1>
         <template v-if="breadcrumbs?.length">
           <Breadcrumb>
@@ -57,7 +57,10 @@ defineProps<{
           {{ description }}
         </p>
       </div>
-      <slot name="actions" />
+      <!-- On a phone the actions wrap together to their own row instead of covering the title -->
+      <div v-if="$slots.actions" class="md:contents max-md:flex max-md:max-w-full max-md:flex-wrap max-md:items-center max-md:gap-2">
+        <slot name="actions" />
+      </div>
     </div>
   </header>
 </template>

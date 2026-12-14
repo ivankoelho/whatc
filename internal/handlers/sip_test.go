@@ -477,3 +477,37 @@ func TestSIPExtension_Validation(t *testing.T) {
 		"user_id": admin.ID, "username": "1", "password": "p", "enabled": true})
 	assert.Equal(t, 422, code, "never stored in plain text")
 }
+
+func TestSIPContacts(t *testing.T) {
+	e := newSIPEnv(t)
+	unit := models.Unit{OrganizationID: e.org.ID, Name: "Loja Centro"}
+	require.NoError(t, e.app.DB.Create(&unit).Error)
+	place := func(u *models.User) { require.NoError(t, e.app.DB.Model(u).Update("unit_id", unit.ID).Error) }
+	place(e.agent)
+
+	neighbour, elsewhere, noExtension, inactive, off := e.user(), e.user(), e.user(), e.user(), e.user()
+	place(neighbour)
+	for _, u := range []*models.User{neighbour, elsewhere, inactive, off} {
+		e.extension(u)
+	}
+	require.NoError(t, e.app.DB.Model(inactive).Update("is_active", false).Error)
+	require.NoError(t, e.app.DB.Model(&models.SIPExtension{}).Where("user_id = ?", off.ID).Update("enabled", false).Error)
+	foreign := &sipEnv{t: t, app: e.app, org: testutil.CreateTestOrganization(t, e.app.DB)}
+	foreign.extension(foreign.user())
+
+	code, data := e.call(e.app.ListSIPContacts, e.agent, "", nil)
+	require.Equal(t, 200, code)
+	assert.Equal(t, unit.ID.String(), data["unit_id"])
+	got := map[string]any{}
+	for _, c := range data["contacts"].([]any) {
+		m := c.(map[string]any)
+		got[m["user_id"].(string)] = m["unit"]
+		assert.NotEmpty(t, m["extension"])
+		assert.NotContains(t, m, "password")
+	}
+	assert.Equal(t, map[string]any{neighbour.ID.String(): "Loja Centro", elsewhere.ID.String(): ""}, got)
+	assert.NotContains(t, got, noExtension.ID.String())
+
+	code, _ = e.call(e.app.ListSIPContacts, e.user("chat:read"), "", nil)
+	assert.Equal(t, 403, code)
+}

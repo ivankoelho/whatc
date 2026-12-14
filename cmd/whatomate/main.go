@@ -1394,6 +1394,7 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 
 	// Softphone (browser <-> telephony provider; the server only keeps the extensions and the history)
 	g.GET("/api/sip/config", app.GetSIPConfig)
+	g.GET("/api/sip/contacts", app.ListSIPContacts)
 	g.POST("/api/sip/calls", app.CreateSIPCall)
 	g.PUT("/api/sip/calls/{id}", app.UpdateSIPCall)
 	g.POST("/api/sip/calls/{id}/heartbeat", app.HeartbeatSIPCall)

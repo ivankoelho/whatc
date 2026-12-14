@@ -5966,6 +5966,18 @@
     "priceRequired": "Preencha país, categoria, preço, moeda e início."
   },
   "phone": {
+    "keypadTab": "Teclado",
+    "contactsTab": "Colegas",
+    "myUnit": "Minha unidade",
+    "allUnits": "Todos",
+    "searchContacts": "Buscar por nome ou ramal",
+    "contactsEmpty": "Nenhum colega com ramal",
+    "contactsEmptyUnit": "Nenhum colega da sua unidade tem ramal. Veja em Todos.",
+    "contactsNoUnit": "Seu usuário ainda não tem unidade definida.",
+    "contactsFailed": "Não foi possível carregar os colegas",
+    "callContact": "Ligar para {name}",
+    "online": "No sistema agora",
+    "offline": "Fora do sistema",
     "notConfiguredTitle": "Telefone ainda não configurado",
     "notConfiguredAgent": "Peça ao administrador para cadastrar o seu ramal.",
     "notConfiguredAdmin": "Configure o servidor de telefonia e cadastre o ramal em cada usuário.",

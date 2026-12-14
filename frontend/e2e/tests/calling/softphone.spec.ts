@@ -139,7 +139,7 @@ test.describe.serial('Softphone', () => {
     const provider = new FakeProvider(page)
     await provider.install()
     await login(page, agent)
-    await page.goto('/chat/phone', { waitUntil: 'domcontentloaded' })
+    await page.goto('/phone', { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('softphone-status')).toContainText('Extension connected')
 
     await page.locator('#dialer-number').fill('73999990000')
@@ -182,6 +182,56 @@ test.describe.serial('Softphone', () => {
 
     provider.push('verto.bye', { callID: 'in-1', cause: 'NORMAL_CLEARING' })
     await expect(panel).toBeHidden()
+  })
+
+  test('on a phone: the bottom bar opens the dial pad and a colleague of the unit is called', async ({ page, request }) => {
+    const api = new ApiHelper(request)
+    await api.loginAsAdmin()
+    const roles = (await (await api.get('/api/roles')).json()).data.roles
+    const role = roles.find((r: { name: string }) => r.name === 'agent').id
+    const created = (await (await api.post('/api/units', { name: `E2E Unit ${Date.now()}`, is_active: true })).json()).data
+    const unit = (created.unit ?? created).id
+    const person = async (label: string, n: string) => {
+      const u = await api.createUser({ email: generateUniqueEmail('e2e-phone-mate'), password: agent.password, full_name: `${name} ${label}`, role_id: role })
+      const { data } = await (await api.post('/api/sip/extensions', { user_id: u.id, username: `${extension}${n}`, password, enabled: true })).json()
+      return { id: u.id, ext: data.id }
+    }
+    const mates = [await person('Near', '2'), await person('Far', '3')]
+    for (const id of [userId, mates[0].id]) await api.put(`/api/users/${id}`, { unit_id: unit })
+
+    try {
+      await page.setViewportSize({ width: 360, height: 640 })
+      const provider = new FakeProvider(page)
+      await provider.install()
+      await login(page, agent)
+      await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Phone', exact: true }).click()
+      await expect(page).toHaveURL(/\/phone$/)
+      await expect(page.getByRole('button', { name: 'Call', exact: true })).toBeInViewport({ ratio: 1 })
+
+      await page.getByRole('button', { name: 'Colleagues' }).click()
+      const list = page.getByTestId('phone-contacts')
+      await expect(list.getByRole('listitem')).toHaveCount(1)
+      await list.getByRole('button', { name: 'Everyone' }).click()
+      await expect(list.getByText(`${name} Far`)).toBeVisible()
+      await list.getByPlaceholder('Search by name or extension').fill(`${extension}2`)
+      await expect(list.getByRole('listitem')).toHaveCount(1)
+      await list.getByRole('button', { name: `Call ${name} Near` }).click()
+      const { dialogParams } = await provider.waitFor('verto.invite')
+      expect(dialogParams.destination_number).toBe(`${extension}2`)
+      const panel = page.getByTestId('softphone-panel')
+      await expect(panel).toContainText(`${name} Near`)
+      await expect(panel).toBeInViewport({ ratio: 1 })
+      if (process.env.SWEEP_OUT) await page.screenshot({ path: `${process.env.SWEEP_OUT}/93.png` })
+      await panel.getByRole('button', { name: /hang ?up|end/i }).click()
+      await expect(panel).toBeHidden()
+    } finally {
+      await api.put(`/api/users/${userId}`, { unit_id: null })
+      for (const m of mates) {
+        await api.del(`/api/sip/extensions/${m.ext}`)
+        await api.deleteUser(m.id)
+      }
+      await api.del(`/api/units/${unit}`)
+    }
   })
 
   test('the history shows the calls as phone calls', async ({ page }) => {

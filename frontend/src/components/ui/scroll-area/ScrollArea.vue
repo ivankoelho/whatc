@@ -16,7 +16,8 @@ const props = defineProps<{
 
 <template>
   <ScrollAreaRoot :class="cn('relative overflow-hidden', props.class)">
-    <ScrollAreaViewport class="h-full w-full rounded-[inherit]">
+    <!-- reka sizes the content to fit-content; on a phone that pushes cards past the screen edge -->
+    <ScrollAreaViewport class="h-full w-full rounded-[inherit] max-md:[&>div]:!min-w-0">
       <slot />
     </ScrollAreaViewport>
     <ScrollAreaScrollbar

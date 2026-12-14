@@ -279,7 +279,7 @@ async function copyInviteLink() {
                       <component :is="getRoleIcon(getRoleName(user))" class="h-4 w-4 text-primary" />
                     </div>
                     <div class="min-w-0">
-                      <div class="flex items-center gap-2">
+                      <div class="flex items-center gap-2 max-md:flex-wrap max-md:justify-end">
                         <span
                           v-if="user.is_online !== undefined"
                           class="inline-block h-2 w-2 rounded-full flex-shrink-0"

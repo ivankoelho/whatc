@@ -74,9 +74,15 @@ export const navigationSections: NavSection[] = [
         permission: 'chat',
         children: [
           { name: 'nav.conversations', path: '/chat', icon: MessageSquare, permission: 'chat' },
-          { name: 'nav.notes', path: '/chat/notes', icon: StickyNote, permission: 'chat' },
-          { name: 'nav.phone', path: '/chat/phone', icon: Phone, permission: 'chat' }
+          { name: 'nav.notes', path: '/chat/notes', icon: StickyNote, permission: 'chat' }
         ]
+      },
+      {
+        name: 'nav.phone',
+        path: '/phone',
+        icon: Phone,
+        color: 'text-green-400 light:text-green-600',
+        permission: 'sip_calls'
       },
       {
         name: 'nav.teamChat',

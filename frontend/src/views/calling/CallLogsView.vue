@@ -227,7 +227,7 @@ watch(phoneSearch, () => {
 
 <template>
   <div class="p-6 max-md:p-3 space-y-6">
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-2xl font-bold">{{ t('calling.callLogs') }}</h1>
         <p class="text-muted-foreground">{{ t('calling.callLogsDesc') }}</p>
@@ -250,10 +250,10 @@ watch(phoneSearch, () => {
     <!-- Filters -->
     <Card v-if="!error">
       <CardContent class="pt-6">
-        <div class="flex gap-4 flex-wrap items-center">
-          <SearchInput v-model="phoneSearch" :placeholder="t('calling.searchByPhone')" class="w-48" />
+        <div class="flex gap-4 flex-wrap items-center max-md:grid max-md:grid-cols-2 max-md:gap-2">
+          <SearchInput v-model="phoneSearch" :placeholder="t('calling.searchByPhone')" class="w-48 max-md:col-span-2 max-md:w-full" />
           <Select v-model="statusFilter">
-            <SelectTrigger class="w-48" :aria-label="t('calling.filterByStatus')">
+            <SelectTrigger class="w-48 max-md:w-full" :aria-label="t('calling.filterByStatus')">
               <SelectValue :placeholder="t('calling.filterByStatus')" />
             </SelectTrigger>
             <SelectContent>
@@ -264,7 +264,7 @@ watch(phoneSearch, () => {
           </Select>
 
           <Select v-model="directionFilter">
-            <SelectTrigger class="w-48" :aria-label="t('calling.filterByDirection')">
+            <SelectTrigger class="w-48 max-md:w-full" :aria-label="t('calling.filterByDirection')">
               <SelectValue :placeholder="t('calling.filterByDirection')" />
             </SelectTrigger>
             <SelectContent>
@@ -275,7 +275,7 @@ watch(phoneSearch, () => {
           </Select>
 
           <Select v-model="channelFilter">
-            <SelectTrigger class="w-48" :aria-label="t('calling.filterByChannel')">
+            <SelectTrigger class="w-48 max-md:w-full" :aria-label="t('calling.filterByChannel')">
               <SelectValue :placeholder="t('calling.filterByChannel')" />
             </SelectTrigger>
             <SelectContent>
@@ -286,7 +286,7 @@ watch(phoneSearch, () => {
           </Select>
 
           <Select v-model="ivrFlowFilter">
-            <SelectTrigger class="w-48" :aria-label="t('calling.filterByIVRFlow')">
+            <SelectTrigger class="w-48 max-md:w-full" :aria-label="t('calling.filterByIVRFlow')">
               <SelectValue :placeholder="t('calling.filterByIVRFlow')" />
             </SelectTrigger>
             <SelectContent>
@@ -298,7 +298,7 @@ watch(phoneSearch, () => {
           </Select>
 
           <Select v-model="accountFilter">
-            <SelectTrigger class="w-48" :aria-label="t('calling.filterByAccount')">
+            <SelectTrigger class="w-48 max-md:w-full" :aria-label="t('calling.filterByAccount')">
               <SelectValue :placeholder="t('calling.filterByAccount')" />
             </SelectTrigger>
             <SelectContent>

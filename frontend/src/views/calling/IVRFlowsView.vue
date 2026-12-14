@@ -189,7 +189,7 @@ onMounted(async () => {
 
 <template>
   <div class="p-6 max-md:p-3 space-y-6">
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-2xl font-bold">{{ t('calling.ivrFlows') }}</h1>
         <p class="text-muted-foreground">{{ t('calling.ivrFlowsDesc') }}</p>

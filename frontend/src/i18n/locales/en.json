@@ -5977,6 +5977,18 @@
     "priceRequired": "Fill in the country, category, price, currency and start date."
   },
   "phone": {
+    "keypadTab": "Dial pad",
+    "contactsTab": "Colleagues",
+    "myUnit": "My unit",
+    "allUnits": "Everyone",
+    "searchContacts": "Search by name or extension",
+    "contactsEmpty": "No colleague has an extension",
+    "contactsEmptyUnit": "No colleague in your unit has an extension. See Everyone.",
+    "contactsNoUnit": "Your user has no unit yet.",
+    "contactsFailed": "The colleagues could not be loaded",
+    "callContact": "Call {name}",
+    "online": "In the system now",
+    "offline": "Not in the system",
     "notConfiguredTitle": "Phone not set up yet",
     "notConfiguredAgent": "Ask an administrator to register your extension.",
     "notConfiguredAdmin": "Set up the telephony server and register the extension on each user.",

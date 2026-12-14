@@ -1620,6 +1620,16 @@ export interface SipServer {
   domain: string
 }
 
+export interface SipContact {
+  user_id: string
+  name: string
+  extension: string
+  unit_id: string | null
+  unit: string
+  department: string
+  online: boolean
+}
+
 export type SipExtensionInput = Pick<SipExtension, 'user_id' | 'username' | 'enabled'> & { password: string }
 
 export interface SipConfig {
@@ -1640,6 +1650,7 @@ export interface SipCallEvent {
 
 export const softphoneService = {
   config: () => api.get<ApiEnvelope<SipConfig>>('/sip/config'),
+  contacts: () => api.get<ApiEnvelope<{ unit_id: string | null; contacts: SipContact[] }>>('/sip/contacts'),
   createCall: (data: { client_call_ref: string; direction: 'incoming' | 'outgoing'; phone: string; provider_call_id?: string; contact_id?: string }) =>
     api.post<ApiEnvelope<{ id: string }>>('/sip/calls', data),
   updateCall: (id: string, data: SipCallEvent) => api.put(`/sip/calls/${id}`, data),

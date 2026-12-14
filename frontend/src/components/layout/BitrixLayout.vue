@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // "Bitrix" system theme (default): wallpaper, glass sidebar, top tabs for the
 // active module's pages. AppLayout picks it from branding.ui_theme.
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
+import { useSoftphoneStore } from '@/stores/softphone'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Menu, X } from 'lucide-vue-next'
@@ -110,7 +111,10 @@ const navSections = computed(() => {
 
 // Phone shell: bottom tab bar = the first 4 permitted modules; the rest lives in the drawer ("More").
 // An open conversation is its own screen, so the bar (and top bar) step aside.
-const mobileTabs = computed(() => navSections.value.flatMap(s => s.items).slice(0, 4))
+// The phone takes one of those places only for who has an extension.
+const softphone = useSoftphoneStore()
+const mobileTabs = computed(() => navSections.value.flatMap(s => s.items)
+  .filter(i => i.path !== '/phone' || softphone.status !== 'none').slice(0, 4))
 const isImmersive = computed(() => route.name === 'chat-conversation' && !!route.params.contactId)
 
 // Bitrix-style top tabs: the active module's sub-pages live only here, so the
@@ -132,6 +136,11 @@ const activeTabPath = computed(() => {
     .filter(tp => p === tp || p.startsWith(tp.endsWith('/') ? tp : tp + '/'))
     .sort((a, b) => b.length - a.length)[0]
 })
+
+// Phones show only part of the tabs: bring the active one into view.
+const tabsEl = ref<HTMLElement | null>(null)
+watch([activeTabPath, tabsEl], () => nextTick(() =>
+  tabsEl.value?.querySelector('[aria-current=page]')?.scrollIntoView?.({ inline: 'center', block: 'nearest' })))
 
 // Unlabelled sections (Settings) are pinned to the sidebar's bottom edge.
 const mainSections = computed(() => navSections.value.filter(s => s.label))
@@ -289,6 +298,7 @@ const handleLogout = async () => {
         </button>
 
         <nav
+          ref="tabsEl"
           class="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
           :aria-label="activeItem ? $t(activeItem.name) : undefined"
         >
