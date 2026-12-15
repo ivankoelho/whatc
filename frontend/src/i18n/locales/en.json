@@ -1090,6 +1090,8 @@
     "markerReopenedBy": "Reopened by {name}",
     "markerReopenedByCustomer": "Reopened: the customer wrote",
     "markerReopened": "Reopened",
+    "composerProtocol": "Open protocol",
+    "markerProtocolOpened": "Protocol {number} opened",
     "contactInfo": "Contact Info",
     "viewContactDetails": "View contact details",
     "hideContactDetails": "Hide contact details",

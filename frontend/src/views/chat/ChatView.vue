@@ -22,6 +22,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
+import OpenProtocolForm from '@/components/crm/OpenProtocolForm.vue'
+import { useOccurrencesStore } from '@/stores/occurrences'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -67,6 +69,7 @@ import {
   Send,
   Paperclip,
   FileText,
+  FilePlus2,
   Smile,
   MoreVertical,
   Phone,
@@ -1810,6 +1813,28 @@ watch(
   { immediate: true },
 )
 
+// Protocols (occurrences) opened for this contact also mark the conversation, with a link to the protocol.
+const occurrencesStore = useOccurrencesStore()
+const canReadOccurrences = computed(() => authStore.hasPermission('occurrences', 'read'))
+const canOpenProtocol = computed(() => authStore.hasPermission('occurrences', 'write'))
+const isProtocolOpen = ref(false)
+watch(
+  () => contactsStore.currentContact?.id,
+  (id) => {
+    if (id && canReadOccurrences.value) occurrencesStore.fetchContactOccurrences(id).catch(() => {})
+  },
+  { immediate: true },
+)
+const protocolMarkers = computed(() => occurrencesStore.contactOccurrences
+  .filter((o) => o.contact_id === contactsStore.currentContact?.id)
+  .map((o) => ({
+    id: `protocol-${o.id}`,
+    created_at: o.opened_at,
+    icon: FileText,
+    text: t('chat.markerProtocolOpened', { number: o.protocol_number }),
+    to: `/crm/occurrences/${o.id}`,
+  })))
+
 const statusMarkers = computed(() => statusEvents.value.flatMap((e) => {
   const who = e.actor_name || ''
   let text = ''
@@ -1819,11 +1844,11 @@ const statusMarkers = computed(() => statusEvents.value.flatMap((e) => {
     text = e.reason === 'inbound_reopen' ? t('chat.markerReopenedByCustomer')
       : who ? t('chat.markerReopenedBy', { name: who }) : t('chat.markerReopened')
   }
-  return text ? [{ id: e.id, created_at: e.occurred_at, resolved: e.to_status === 'resolved', text }] : []
+  return text ? [{ id: e.id, created_at: e.occurred_at, icon: e.to_status === 'resolved' ? CheckCircle2 : RotateCcw, text, to: '' }] : []
 }))
 
 const timeline = computed(() =>
-  buildTimeline(contactsStore.messages, notesStore.notes, contactsStore.hasMoreMessages, statusMarkers.value))
+  buildTimeline(contactsStore.messages, notesStore.notes, contactsStore.hasMoreMessages, [...statusMarkers.value, ...protocolMarkers.value]))
 
 function timelineAt(item: TimelineItem): string {
   return item.kind === 'message' ? item.message.created_at : item.kind === 'note' ? item.note.created_at : item.marker.created_at
@@ -2652,12 +2677,17 @@ async function sendMediaMessage() {
 
                 <NoteBubble v-if="item.kind === 'note'" :note="item.note" :contact-id="contactsStore.currentContact!.id" />
 
-                <!-- Attendance marker, like the date separator: "concluded by X · 14:32", "reopened" -->
+                <!-- Marker, like the date separator: "concluded by X · 14:32", "reopened", "protocol N opened" (a link) -->
                 <div v-else-if="item.kind === 'status'" class="flex items-center justify-center my-3" data-testid="status-marker">
-                  <div class="flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-medium border-white/10 bg-white/[0.04] text-white/60 light:border-gray-200 light:bg-white light:text-gray-600">
-                    <component :is="item.marker.resolved ? CheckCircle2 : RotateCcw" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <component
+                    :is="item.marker.to ? 'RouterLink' : 'div'"
+                    :to="item.marker.to || undefined"
+                    class="flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-medium border-white/10 bg-white/[0.04] text-white/60 light:border-gray-200 light:bg-white light:text-gray-600"
+                    :class="item.marker.to && 'hover:text-white hover:underline light:hover:text-gray-900'"
+                  >
+                    <component :is="item.marker.icon" class="h-3.5 w-3.5" aria-hidden="true" />
                     {{ item.marker.text }} · {{ formatMessageTime(item.marker.created_at) }}
-                  </div>
+                  </component>
                 </div>
 
                 <!-- One-item loop: names the message and its index for the (long) bubble markup below -->
@@ -3102,6 +3132,17 @@ async function sendMediaMessage() {
               <Lock class="h-3 w-3" aria-hidden="true" />
               {{ $t('chat.composerNote') }}
             </button>
+            <!-- Not a mode: opens the protocol form for this contact, the composer stays as it is -->
+            <button
+              v-if="canOpenProtocol"
+              type="button"
+              data-testid="composer-open-protocol"
+              class="flex items-center gap-1 rounded-md px-3 py-1 transition-colors text-white/50 light:text-gray-500 hover:text-white light:hover:text-gray-900"
+              @click="isProtocolOpen = true"
+            >
+              <FilePlus2 class="h-3 w-3" aria-hidden="true" />
+              {{ $t('chat.composerProtocol') }}
+            </button>
           </div>
           <form
             @submit.prevent="sendMessage"
@@ -3348,6 +3389,26 @@ async function sendMediaMessage() {
     </Dialog>
 
     <!-- Assign Contact Dialog -->
+    <Dialog v-model:open="isProtocolOpen">
+      <DialogContent class="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{{ $t('occurrences.openProtocolTitle') }}</DialogTitle>
+          <DialogDescription>{{ $t('occurrences.openProtocolDesc') }}</DialogDescription>
+        </DialogHeader>
+        <!-- Stays open after saving: the form continues into its review-and-send step -->
+        <OpenProtocolForm
+          v-if="isProtocolOpen && contactsStore.currentContact"
+          class="max-w-none border-0 shadow-none"
+          :contact-id="contactsStore.currentContact.id"
+          :contact-phone="contactsStore.currentContact.phone_number"
+          :contact-name="contactsStore.currentContact.profile_name || contactsStore.currentContact.name"
+          :source-transfer-id="activeTransferId || undefined"
+          closable
+          @cancel="isProtocolOpen = false"
+        />
+      </DialogContent>
+    </Dialog>
+
     <Dialog v-model:open="isConcludeOpen">
       <DialogContent class="max-w-md">
         <DialogHeader>

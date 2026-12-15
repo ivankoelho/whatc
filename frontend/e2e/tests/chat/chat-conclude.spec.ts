@@ -25,7 +25,7 @@ async function sql(text: string, params: unknown[] = []): Promise<Record<string,
 
 const scope = createTestScope('chat-conclude')
 
-test.describe('Concluding a conversation', () => {
+test.describe('Chat attendance: concluding and opening a protocol', () => {
   test.describe.configure({ mode: 'serial' })
   test.setTimeout(60_000)
 
@@ -126,5 +126,30 @@ test.describe('Concluding a conversation', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(await status()).toBe('in_progress')
+  })
+
+  test('"Open protocol" sits next to Message | Note and opens the protocol form for this contact', async ({ page }) => {
+    await prepare(true)
+    await open(page)
+    await page.getByTestId('composer-open-protocol').click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    // The contact comes from the chat: the form does not ask for the phone again.
+    await expect(dialog).toContainText(scope.name('contact'))
+    // It is an action, not a composer mode: the composer stays in Message mode.
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByTestId('composer-mode-message')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('a protocol opened for the contact marks the conversation, with a link to it', async ({ page }) => {
+    const res = await api.post('/api/occurrences', { contact_id: contactId, title: scope.name('protocol') })
+    expect(res.ok(), await res.text()).toBe(true)
+    const occ = (await res.json()).data
+    await open(page)
+    const marker = page.getByTestId('status-marker').filter({ hasText: `Protocol ${occ.protocol_number} opened` })
+    await expect(marker).toBeVisible()
+    await marker.getByRole('link').click()
+    await expect(page).toHaveURL(new RegExp(`/crm/occurrences/${occ.id}`))
   })
 })

@@ -1090,6 +1090,8 @@
     "markerReopenedBy": "Atendimento reaberto por {name}",
     "markerReopenedByCustomer": "Atendimento reaberto: o cliente escreveu",
     "markerReopened": "Atendimento reaberto",
+    "composerProtocol": "Abrir protocolo",
+    "markerProtocolOpened": "Protocolo {number} aberto",
     "contactInfo": "Informações do contato",
     "viewContactDetails": "Ver detalhes do contato",
     "hideContactDetails": "Ocultar detalhes do contato",
