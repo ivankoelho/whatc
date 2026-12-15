@@ -21,6 +21,7 @@ import { compressImage } from '@/lib/imageCompression'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -379,6 +380,39 @@ async function toggleConversationStatus() {
   } finally {
     isChangingStatus.value = false
   }
+}
+
+// Concluding asks first, with an optional closing message to the customer (a free text message only goes out
+// while the 24h window is open). Reopening needs no question.
+const isConcludeOpen = ref(false)
+const sendClosingMessage = ref(true)
+const closingMessage = ref('')
+
+function onStatusButton() {
+  if (isConversationResolved.value) return toggleConversationStatus()
+  sendClosingMessage.value = !isServiceWindowExpired.value
+  closingMessage.value = t('chat.closingMessageDefault')
+  isConcludeOpen.value = true
+}
+
+async function confirmConclude() {
+  const contact = contactsStore.currentContact
+  if (!contact || isChangingStatus.value) return
+  const body = closingMessage.value.trim()
+  if (sendClosingMessage.value && !isServiceWindowExpired.value && body) {
+    isChangingStatus.value = true
+    try {
+      await contactsStore.sendMessage(contact.id, 'text', { body }, undefined, selectedAccount.value || undefined)
+    } catch (e) {
+      // Not concluded: the dialog stays open so the agent can retry or untick the message.
+      toast.error(sendFailureMessage(e))
+      return
+    } finally {
+      isChangingStatus.value = false
+    }
+  }
+  await toggleConversationStatus()
+  isConcludeOpen.value = false
 }
 
 // Service window state
@@ -1753,11 +1787,46 @@ function getDateLabel(dateStr: string): string {
 }
 
 // Messages and internal notes in one list, ordered by time.
+// Attendance markers (concluded / reopened), from the contact's status history.
+interface StatusEvent { id: string; from_status: string; to_status: string; actor_type: string; actor_name?: string; reason: string; occurred_at: string }
+const statusEvents = ref<StatusEvent[]>([])
+
+async function fetchStatusEvents(contactId: string) {
+  try {
+    const res = await contactsService.getStatusEvents(contactId)
+    if (contactsStore.currentContact?.id === contactId) statusEvents.value = (res.data.data || res.data).events || []
+  } catch {
+    statusEvents.value = [] // markers are a nicety: the conversation works without them
+  }
+}
+
+// Refetched when the contact changes or its status moves (from here, another agent, or automatically).
+watch(
+  () => [contactsStore.currentContact?.id, contactsStore.currentContact?.contact_status] as const,
+  ([id], prev) => {
+    if (id !== prev?.[0]) statusEvents.value = []
+    if (id) fetchStatusEvents(id)
+  },
+  { immediate: true },
+)
+
+const statusMarkers = computed(() => statusEvents.value.flatMap((e) => {
+  const who = e.actor_name || ''
+  let text = ''
+  if (e.to_status === 'resolved') {
+    text = who ? t('chat.markerResolvedBy', { name: who }) : t('chat.markerResolvedAuto')
+  } else if (e.from_status === 'resolved') {
+    text = e.reason === 'inbound_reopen' ? t('chat.markerReopenedByCustomer')
+      : who ? t('chat.markerReopenedBy', { name: who }) : t('chat.markerReopened')
+  }
+  return text ? [{ id: e.id, created_at: e.occurred_at, resolved: e.to_status === 'resolved', text }] : []
+}))
+
 const timeline = computed(() =>
-  buildTimeline(contactsStore.messages, notesStore.notes, contactsStore.hasMoreMessages))
+  buildTimeline(contactsStore.messages, notesStore.notes, contactsStore.hasMoreMessages, statusMarkers.value))
 
 function timelineAt(item: TimelineItem): string {
-  return item.kind === 'message' ? item.message.created_at : item.note.created_at
+  return item.kind === 'message' ? item.message.created_at : item.kind === 'note' ? item.note.created_at : item.marker.created_at
 }
 
 function shouldShowDateSeparator(index: number): boolean {
@@ -2423,7 +2492,7 @@ async function sendMediaMessage() {
               :disabled="isChangingStatus"
               :aria-label="isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation')"
               :title="isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation')"
-              @click="toggleConversationStatus"
+              @click="onStatusButton"
             >
               <component :is="isConversationResolved ? RotateCcw : CheckCircle2" class="h-4 w-4" />
               <!-- Always a word: the full one when the header is wide, the short one when it is narrow (phone, or side panels open). -->
@@ -2568,7 +2637,7 @@ async function sendMediaMessage() {
               <!-- Messages and internal notes, in one timeline ordered by time (see buildTimeline) -->
               <template
                 v-for="(item, ti) in timeline"
-                :key="item.kind === 'message' ? item.message.id : `note-${item.note.id}`"
+                :key="item.kind === 'message' ? item.message.id : item.kind === 'note' ? `note-${item.note.id}` : `status-${item.marker.id}`"
               >
                 <!-- Date separator -->
                 <div
@@ -2582,6 +2651,14 @@ async function sendMediaMessage() {
                 </div>
 
                 <NoteBubble v-if="item.kind === 'note'" :note="item.note" :contact-id="contactsStore.currentContact!.id" />
+
+                <!-- Attendance marker, like the date separator: "concluded by X · 14:32", "reopened" -->
+                <div v-else-if="item.kind === 'status'" class="flex items-center justify-center my-3" data-testid="status-marker">
+                  <div class="flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-medium border-white/10 bg-white/[0.04] text-white/60 light:border-gray-200 light:bg-white light:text-gray-600">
+                    <component :is="item.marker.resolved ? CheckCircle2 : RotateCcw" class="h-3.5 w-3.5" aria-hidden="true" />
+                    {{ item.marker.text }} · {{ formatMessageTime(item.marker.created_at) }}
+                  </div>
+                </div>
 
                 <!-- One-item loop: names the message and its index for the (long) bubble markup below -->
                 <template v-else v-for="{ message, index } in [item]" :key="message.id">
@@ -3271,6 +3348,40 @@ async function sendMediaMessage() {
     </Dialog>
 
     <!-- Assign Contact Dialog -->
+    <Dialog v-model:open="isConcludeOpen">
+      <DialogContent class="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{{ $t('chat.concludeTitle') }}</DialogTitle>
+          <DialogDescription>{{ $t('chat.concludeDesc') }}</DialogDescription>
+        </DialogHeader>
+        <div class="space-y-2 py-2">
+          <label class="flex items-center gap-2 text-sm" :class="isServiceWindowExpired && 'opacity-60'">
+            <Checkbox
+              data-testid="conclude-send-message"
+              :checked="sendClosingMessage"
+              :disabled="isServiceWindowExpired"
+              @update:checked="(v) => (sendClosingMessage = v === true)"
+            />
+            {{ $t('chat.concludeSendMessage') }}
+          </label>
+          <p v-if="isServiceWindowExpired" class="text-xs text-muted-foreground">{{ $t('chat.concludeWindowClosed') }}</p>
+          <Textarea
+            v-else-if="sendClosingMessage"
+            v-model="closingMessage"
+            data-testid="conclude-message"
+            :rows="3"
+            class="text-sm"
+          />
+        </div>
+        <div class="flex justify-end gap-2">
+          <Button variant="outline" :disabled="isChangingStatus" @click="isConcludeOpen = false">{{ $t('common.cancel') }}</Button>
+          <Button class="bg-emerald-600 text-white hover:bg-emerald-500" :disabled="isChangingStatus" data-testid="conclude-confirm" @click="confirmConclude">
+            {{ sendClosingMessage && !isServiceWindowExpired ? $t('chat.concludeAndSend') : $t('chat.resolveConversation') }}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+
     <Dialog v-model:open="isAssignDialogOpen" @update:open="(open) => !open && resetAgentPickerFilters()">
       <DialogContent class="max-w-md max-h-[85vh] flex flex-col">
         <DialogHeader class="shrink-0">

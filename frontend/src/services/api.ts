@@ -245,6 +245,7 @@ export const contactsService = {
   updateName: (id: string, name: string) =>
     api.put(`/contacts/${id}/name`, { name }),
   getSessionData: (id: string) => api.get(`/contacts/${id}/session-data`),
+  getStatusEvents: (id: string) => api.get(`/contacts/${id}/status-events`),
   markRead: (id: string) => api.post(`/contacts/${encodeURIComponent(id)}/mark-read`),
   notifyTyping: (id: string) => api.post(`/contacts/${id}/typing`),
 }
