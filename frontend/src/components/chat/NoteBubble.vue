@@ -56,8 +56,9 @@ async function remove() {
 </script>
 
 <template>
-  <div :id="`note-${note.id}`" data-testid="note-bubble" tabindex="-1" class="group flex justify-end outline-none">
-    <div class="chat-bubble relative border border-dashed border-amber-500/40 bg-amber-500/10 light:border-amber-300 light:bg-amber-50">
+  <div :id="`note-${note.id}`" data-testid="note-bubble" class="flex justify-end">
+    <!-- Only the bubble itself (hover or tap), not the empty width of the row, shows the actions -->
+    <div tabindex="-1" class="chat-bubble group outline-none relative border border-dashed border-amber-500/40 bg-amber-500/10 light:border-amber-300 light:bg-amber-50">
       <div class="mb-0.5 flex items-center gap-1 text-[11px] font-medium text-amber-400 light:text-amber-700">
         <Lock class="h-3 w-3" aria-hidden="true" />
         {{ $t('chat.internalNote') }} · {{ note.created_by_name }}

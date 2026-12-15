@@ -261,7 +261,7 @@ export class ChatPage extends BasePage {
   async editNote(oldContent: string, newContent: string) {
     const bubble = this.noteBubble(oldContent)
     await bubble.scrollIntoViewIfNeeded()
-    await bubble.hover()
+    await bubble.locator(".chat-bubble").hover()
     await bubble.getByRole('button', { name: 'Edit note' }).click()
     // The text moves into the editor, so find the bubble by its Save button from here on.
     const editing = this.page.locator('[data-testid="note-bubble"]').filter({ has: this.page.getByRole('button', { name: 'Save' }) })
@@ -272,7 +272,7 @@ export class ChatPage extends BasePage {
   async deleteNote(content: string) {
     const bubble = this.noteBubble(content)
     await bubble.scrollIntoViewIfNeeded()
-    await bubble.hover()
+    await bubble.locator(".chat-bubble").hover()
     await bubble.getByRole('button', { name: 'Delete note' }).click()
   }
 
