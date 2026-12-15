@@ -12,7 +12,7 @@ import { useUsersStore } from '@/stores/users'
 import { useTransfersStore } from '@/stores/transfers'
 import { useTeamsStore } from '@/stores/teams'
 import { wsService } from '@/services/websocket'
-import { contactsService, chatbotService, messagesService, customActionsService, accountsService, cannedResponsesService, getRequestHeaders, type CustomAction, type ActionResult, type CannedResponse } from '@/services/api'
+import { contactsService, chatbotService, messagesService, customActionsService, accountsService, cannedResponsesService, getRequestHeaders, type CustomAction, type ActionResult, type CannedResponse, type ConversationNote } from '@/services/api'
 import { useTagsStore } from '@/stores/tags'
 import { TagBadge } from '@/components/ui/tag-badge'
 import { getTagColorClass } from '@/lib/constants'
@@ -114,7 +114,9 @@ import PreviewButtonGroup from '@/components/chatbot/flow-preview/PreviewButtonG
 import TemplatePicker from '@/components/chat/TemplatePicker.vue'
 import MediaViewerDialog from '@/components/chat/MediaViewerDialog.vue'
 import ContactInfoPanel from '@/components/chat/ContactInfoPanel.vue'
-import ConversationNotes from '@/components/chat/ConversationNotes.vue'
+import NoteBubble from '@/components/chat/NoteBubble.vue'
+import NotesListPopover from '@/components/chat/NotesListPopover.vue'
+import { buildTimeline, type TimelineItem } from '@/lib/chat-timeline'
 import CallButton from '@/components/calling/CallButton.vue'
 import { useSoftphoneStore } from '@/stores/softphone'
 import { useNotesStore } from '@/stores/notes'
@@ -122,7 +124,7 @@ import { useHeaderMedia } from '@/composables/useHeaderMedia'
 import { useTypingNotifier } from '@/composables/useTypingNotifier'
 import { CreateContactDialog } from '@/components/shared'
 import HeaderMediaUpload from '@/components/shared/HeaderMediaUpload.vue'
-import { Info } from 'lucide-vue-next'
+import { Info, Lock } from 'lucide-vue-next'
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -146,6 +148,13 @@ const messageInput = ref('')
 const messagesEndRef = ref<HTMLElement | null>(null)
 const messageInputRef = ref<HTMLTextAreaElement | null>(null)
 const isSending = ref(false)
+// The composer writes either a message to the customer or an internal note (never sent to the customer).
+const composerMode = ref<'message' | 'note'>('message')
+function setComposerMode(mode: 'message' | 'note') {
+  composerMode.value = mode
+  if (mode === 'note') contactsStore.clearReplyingTo() // a note answers no message
+  nextTick(() => messageInputRef.value?.focus())
+}
 const isAssignDialogOpen = ref(false)
 const isTransferring = ref(false)
 const isTransferTeamDialogOpen = ref(false)
@@ -175,7 +184,6 @@ const isPhoneViewport = useIsMobile()
 // column, so it must be an explicit tap, never an automatic side effect of
 // switching contacts.
 const isInfoPanelOpen = ref(!isPhoneViewport.value)
-const isNotesPanelOpen = ref(false)
 const contactSessionData = ref<any>(null)
 
 // Resizable contacts column — drag the right edge; width persists across
@@ -186,29 +194,27 @@ const CONTACTS_MAX_WIDTH = 560
 const contactsWidth = ref(320)
 const isResizingContacts = ref(false)
 
-// Four areas share the row on desktop: status rail, conversation list, chat and the side panels (Contact Info
-// and the optional Notes). The conversation is what must stay readable, so the others yield, in this order:
+// Four areas share the row on desktop: status rail, conversation list, chat and the Contact Info. The
+// conversation is what must stay readable, so the others yield, in this order:
 //   1. the Contact Info shrinks to its minimum, then the list to its own (flex-shrink weights in the template);
 //   2. if the row still does not fit, the Contact Info leaves it and covers the conversation, under the chat
 //      header (infoAsOverlay). It covers it whole: a partial sheet would hide the right-aligned outgoing
-//      messages. It is never opened that way without a tap. Notes is never closed by the adaptation;
-//   3. if not even list + chat (+ Notes) fit, the view shows one pane at a time (isMobile).
+//      messages. It is never opened that way without a tap;
+//   3. if not even list + chat fit, the view shows one pane at a time (isMobile).
+// Internal notes are part of the conversation itself (timeline + header list), not a column.
 // CHAT_MIN_WIDTH: the chat header needs 377px for its actions (avatar, seven action buttons and its
 // padding, measured by e2e/tests/chat/chat-layout.spec.ts) plus about 100px so the contact name stays readable.
 // Without the Contact Info in the row it may go down to CHAT_COMPACT_WIDTH before the view gives up the list.
 const CHAT_MIN_WIDTH = 480
 const CHAT_COMPACT_WIDTH = 400
 const STATUS_RAIL_WIDTH = 92 // .page-rail
-const NOTES_WIDTH = 320 // ConversationNotes' w-80
 const INFO_MIN_WIDTH = 280 // ContactInfoPanel's MIN_WIDTH
 const layoutRoot = ref<HTMLElement | null>(null)
 const chatColumn = ref<HTMLElement | null>(null)
 const { width: rowWidth } = useElementSize(layoutRoot)
 
 // Room left for the chat with every other column in the row at its minimum.
-const roomForChat = computed(() =>
-  rowWidth.value - STATUS_RAIL_WIDTH - CONTACTS_MIN_WIDTH
-    - (isNotesPanelOpen.value && contactsStore.currentContact ? NOTES_WIDTH : 0))
+const roomForChat = computed(() => rowWidth.value - STATUS_RAIL_WIDTH - CONTACTS_MIN_WIDTH)
 // rowWidth is 0 until the first measurement: assume it fits rather than flash the one-pane layout.
 const isRowTooNarrow = computed(() => rowWidth.value > 0 && roomForChat.value < CHAT_COMPACT_WIDTH)
 const isMobile = computed(() => isPhoneViewport.value || isRowTooNarrow.value)
@@ -216,13 +222,13 @@ const infoFitsRow = computed(() => rowWidth.value === 0 || roomForChat.value - I
 const infoAsOverlay = computed(() => !isMobile.value && isInfoPanelOpen.value && !infoFitsRow.value)
 const chatMinWidth = computed(() => Math.min(CHAT_MIN_WIDTH, Math.max(CHAT_COMPACT_WIDTH, roomForChat.value)))
 
-// One pane at a time: Contact Info and Notes replace the conversation, so they only open by an explicit tap.
+// One pane at a time: the Contact Info replaces the conversation, so it only opens by an explicit tap.
 // Entering this mode (rotation, resize) or switching contact always lands on the conversation.
 watch(isMobile, (mobile) => {
   if (mobile) isInfoPanelOpen.value = false
 }, { immediate: true })
 watch(() => contactsStore.currentContact?.id, () => {
-  if (isMobile.value) isNotesPanelOpen.value = false
+  composerMode.value = 'message'
   if (isMobile.value || !infoFitsRow.value) isInfoPanelOpen.value = false
 })
 
@@ -996,6 +1002,7 @@ function sendFailureMessage(error: unknown): string {
 }
 
 async function sendMessage() {
+  if (composerMode.value === 'note') return saveNoteFromComposer()
   if (!messageInput.value.trim() || !contactsStore.currentContact) return
 
   isSending.value = true
@@ -1014,6 +1021,26 @@ async function sendMessage() {
     scrollToBottom()
   } catch (error) {
     toast.error(sendFailureMessage(error))
+  } finally {
+    isSending.value = false
+  }
+}
+
+// Saves the composer text as an internal note: it goes to the notes store only, never through sendMessage.
+// The composer then goes back to Message, so the next text is not a note by accident.
+async function saveNoteFromComposer() {
+  const content = messageInput.value.trim()
+  if (!content || !contactsStore.currentContact || isSending.value) return
+  isSending.value = true
+  try {
+    await notesStore.createNote(contactsStore.currentContact.id, content)
+    messageInput.value = ''
+    composerMode.value = 'message'
+    resetTextareaHeight()
+    await nextTick()
+    scrollToBottom()
+  } catch {
+    toast.error(t('chat.noteAddFailed'))
   } finally {
     isSending.value = false
   }
@@ -1064,7 +1091,8 @@ function autoResizeTextarea() {
 function handleComposerInput() {
   autoResizeTextarea()
   const contactId = contactsStore.currentContact?.id
-  if (contactId) notifyTyping(contactId)
+  // Writing a note is not replying: other agents are not told someone is typing.
+  if (contactId && composerMode.value === 'message') notifyTyping(contactId)
 }
 
 function resetTextareaHeight() {
@@ -1102,14 +1130,35 @@ function getReplyPreviewContent(message: Message): string {
   return '[Message]'
 }
 
+function highlightElement(el: HTMLElement) {
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  el.classList.add('highlight-message')
+  setTimeout(() => el.classList.remove('highlight-message'), 2000)
+}
+
 function scrollToMessage(messageId: string | undefined) {
   if (!messageId) return
   const messageEl = document.getElementById(`message-${messageId}`)
-  if (messageEl) {
-    messageEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    messageEl.classList.add('highlight-message')
-    setTimeout(() => messageEl.classList.remove('highlight-message'), 2000)
+  if (messageEl) highlightElement(messageEl)
+}
+
+// From the notes list: load older messages until the note's moment is in the conversation, then go to it.
+async function jumpToNote(note: ConversationNote) {
+  const contactId = contactsStore.currentContact?.id
+  if (!contactId) return
+  const noteAt = new Date(note.created_at).getTime()
+  while (
+    contactsStore.hasMoreMessages &&
+    contactsStore.currentContact?.id === contactId &&
+    (!contactsStore.messages.length || new Date(contactsStore.messages[0].created_at).getTime() > noteAt)
+  ) {
+    const before = contactsStore.messages.length
+    await contactsStore.fetchOlderMessages(contactId, selectedAccount.value || undefined)
+    if (contactsStore.messages.length === before) break // nothing more came: stop rather than loop
   }
+  await nextTick()
+  const el = document.getElementById(`note-${note.id}`)
+  if (el) highlightElement(el)
 }
 
 function extractCannedTokens(content: string): string[] {
@@ -1482,6 +1531,7 @@ function _toggleReactionPicker(messageId: string) {
 void _toggleReactionPicker // Suppress unused warning
 
 function replyToMessage(message: Message) {
+  composerMode.value = 'message'
   contactsStore.setReplyingTo(message)
   nextTick(() => {
     messageInputRef.value?.focus()
@@ -1687,13 +1737,18 @@ function getDateLabel(dateStr: string): string {
   return `${date.toLocaleDateString(locale.value, { weekday: 'long' })}, ${formatDtDate(dateStr)}`
 }
 
+// Messages and internal notes in one list, ordered by time.
+const timeline = computed(() =>
+  buildTimeline(contactsStore.messages, notesStore.notes, contactsStore.hasMoreMessages))
+
+function timelineAt(item: TimelineItem): string {
+  return item.kind === 'message' ? item.message.created_at : item.note.created_at
+}
+
 function shouldShowDateSeparator(index: number): boolean {
-  const messages = contactsStore.messages
   if (index === 0) return true
-
-  const currentDate = new Date(messages[index].created_at)
-  const prevDate = new Date(messages[index - 1].created_at)
-
+  const currentDate = new Date(timelineAt(timeline.value[index]))
+  const prevDate = new Date(timelineAt(timeline.value[index - 1]))
   return currentDate.toDateString() !== prevDate.toDateString()
 }
 
@@ -2221,12 +2276,12 @@ async function sendMediaMessage() {
 
     <!-- Chat Area — on mobile, only rendered once a contact is picked (the
          Contacts List above takes the full screen otherwise), and hidden in
-         turn once isInfoPanelOpen / isNotesPanelOpen hands the screen to that panel. -->
+         turn once isInfoPanelOpen hands the screen to ContactInfoPanel. -->
     <div
       v-if="!isMobile || contactsStore.currentContact"
       ref="chatColumn"
       class="relative min-w-0 flex-1 flex flex-col bg-[#0f0f10] light:bg-gray-50"
-      :class="isMobile && contactsStore.currentContact && (isInfoPanelOpen || isNotesPanelOpen) && 'hidden'"
+      :class="isMobile && contactsStore.currentContact && isInfoPanelOpen && 'hidden'"
       :style="!isMobile && { minWidth: chatMinWidth + 'px' }"
     >
       <!-- No Contact Selected -->
@@ -2368,30 +2423,26 @@ async function sendMediaMessage() {
               <!-- Label hidden when the header itself is narrow (phone, or side panels open): it cannot carry it plus the other actions. The accessible name stays. -->
               <span class="chat-header-label">{{ isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation') }}</span>
             </Button>
-            <Tooltip>
-              <TooltipTrigger as-child>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  id="notes-button"
-                  class="h-8 w-8 relative text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100"
-                  :class="isNotesPanelOpen && 'bg-amber-500/10 text-amber-400 light:bg-amber-50 light:text-amber-600'"
-                  :aria-label="$t('chat.internalNotes')"
-                  :aria-pressed="isNotesPanelOpen"
-                  @click="isNotesPanelOpen = !isNotesPanelOpen"
+            <!-- Internal notes: a list to read them all here; the notes themselves are in the timeline -->
+            <NotesListPopover :contact-id="contactsStore.currentContact.id" @jump="jumpToNote">
+              <Button
+                variant="ghost"
+                size="icon"
+                id="notes-button"
+                class="h-8 w-8 relative text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100 data-[state=open]:bg-amber-500/10 data-[state=open]:text-amber-400 light:data-[state=open]:bg-amber-50 light:data-[state=open]:text-amber-600"
+                :aria-label="$t('chat.internalNotes')"
+                :title="$t('chat.internalNotes')"
+              >
+                <StickyNote class="h-4 w-4" aria-hidden="true" />
+                <span
+                  v-if="notesStore.notes.length > 0"
+                  id="notes-badge"
+                  class="absolute -top-0.5 -right-0.5 h-4 min-w-[16px] rounded-full bg-amber-500 text-[10px] text-white flex items-center justify-center px-1"
                 >
-                  <StickyNote class="h-4 w-4" aria-hidden="true" />
-                  <span
-                    v-if="notesStore.notes.length > 0 && !isNotesPanelOpen"
-                    id="notes-badge"
-                    class="absolute -top-0.5 -right-0.5 h-4 min-w-[16px] rounded-full bg-amber-500 text-[10px] text-white flex items-center justify-center px-1"
-                  >
-                    {{ notesStore.notes.length }}
-                  </span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{{ $t('chat.internalNotes') }}</TooltipContent>
-            </Tooltip>
+                  {{ notesStore.notes.length }}
+                </span>
+              </Button>
+            </NotesListPopover>
             <Tooltip>
               <TooltipTrigger as-child>
                 <Button
@@ -2489,20 +2540,26 @@ async function sendMediaMessage() {
                   <span>{{ $t('chat.loadingOlderMessages') }}...</span>
                 </div>
               </div>
+              <!-- Messages and internal notes, in one timeline ordered by time (see buildTimeline) -->
               <template
-                v-for="(message, index) in contactsStore.messages"
-                :key="message.id"
+                v-for="(item, ti) in timeline"
+                :key="item.kind === 'message' ? item.message.id : `note-${item.note.id}`"
               >
                 <!-- Date separator -->
                 <div
-                  v-if="shouldShowDateSeparator(index)"
+                  v-if="shouldShowDateSeparator(ti)"
                   class="flex items-center justify-center my-4"
-                  :data-date-separator="getDateLabel(message.created_at)"
+                  :data-date-separator="getDateLabel(timelineAt(item))"
                 >
                   <div class="px-3 py-1 bg-white/[0.06] light:bg-gray-200 rounded-full text-[11px] text-white/40 light:text-gray-600 font-medium">
-                    {{ getDateLabel(message.created_at) }}
+                    {{ getDateLabel(timelineAt(item)) }}
                   </div>
                 </div>
+
+                <NoteBubble v-if="item.kind === 'note'" :note="item.note" :contact-id="contactsStore.currentContact!.id" />
+
+                <!-- One-item loop: names the message and its index for the (long) bubble markup below -->
+                <template v-else v-for="{ message, index } in [item]" :key="message.id">
 
                 <!-- Unread divider (WhatsApp-style; appears above the first
                      message that arrived while the tab was hidden) -->
@@ -2868,6 +2925,7 @@ async function sendMediaMessage() {
                 </div>
               </div>
             </div>
+                </template>
             </template>
             <!-- Another agent is composing a reply in this conversation -->
             <div
@@ -2918,8 +2976,38 @@ async function sendMediaMessage() {
         </div>
 
         <!-- Message Input -->
-        <div class="p-4 max-md:p-2 border-t border-white/[0.08] light:border-gray-200 bg-[#0f0f10] light:bg-white">
-          <form @submit.prevent="sendMessage" class="flex items-center gap-2 max-md:flex-wrap max-md:gap-1 p-2 rounded-xl bg-white/[0.06] light:bg-gray-100 border border-white/[0.08] light:border-gray-200">
+        <div class="p-4 pt-2 max-md:p-2 border-t border-white/[0.08] light:border-gray-200 bg-[#0f0f10] light:bg-white">
+          <!-- Message or internal note: the note mode is amber end to end, so it cannot pass for a message -->
+          <div class="mb-2 inline-flex gap-0.5 rounded-lg bg-white/[0.06] light:bg-gray-100 p-0.5 text-xs" role="group">
+            <button
+              type="button"
+              data-testid="composer-mode-message"
+              :aria-pressed="composerMode === 'message'"
+              class="rounded-md px-3 py-1 transition-colors"
+              :class="composerMode === 'message' ? 'bg-white/[0.1] text-white light:bg-white light:text-gray-900 light:shadow-sm' : 'text-white/50 light:text-gray-500 hover:text-white light:hover:text-gray-900'"
+              @click="setComposerMode('message')"
+            >
+              {{ $t('chat.composerMessage') }}
+            </button>
+            <button
+              type="button"
+              data-testid="composer-mode-note"
+              :aria-pressed="composerMode === 'note'"
+              class="flex items-center gap-1 rounded-md px-3 py-1 transition-colors"
+              :class="composerMode === 'note' ? 'bg-amber-500/15 text-amber-400 light:bg-amber-100 light:text-amber-700' : 'text-white/50 light:text-gray-500 hover:text-white light:hover:text-gray-900'"
+              @click="setComposerMode('note')"
+            >
+              <Lock class="h-3 w-3" aria-hidden="true" />
+              {{ $t('chat.composerNote') }}
+            </button>
+          </div>
+          <form
+            @submit.prevent="sendMessage"
+            class="flex items-center gap-2 max-md:flex-wrap max-md:gap-1 p-2 rounded-xl border"
+            :class="composerMode === 'note'
+              ? 'bg-amber-500/10 border-amber-500/40 light:bg-amber-50 light:border-amber-300'
+              : 'bg-white/[0.06] light:bg-gray-100 border-white/[0.08] light:border-gray-200'"
+          >
             <Tooltip>
               <TooltipTrigger as-child>
                 <span>
@@ -2942,7 +3030,7 @@ async function sendMediaMessage() {
               </TooltipTrigger>
               <TooltipContent>{{ $t('chat.emoji') }}</TooltipContent>
             </Tooltip>
-            <Tooltip>
+            <Tooltip v-if="composerMode === 'message'">
               <TooltipTrigger as-child>
                 <span>
                   <CannedResponsePicker
@@ -2955,7 +3043,7 @@ async function sendMediaMessage() {
               </TooltipTrigger>
               <TooltipContent>{{ $t('chat.cannedResponses') }}</TooltipContent>
             </Tooltip>
-            <Tooltip>
+            <Tooltip v-if="composerMode === 'message'">
               <TooltipTrigger as-child>
                 <span ref="templatePickerRef">
                   <TemplatePicker
@@ -2966,7 +3054,7 @@ async function sendMediaMessage() {
               </TooltipTrigger>
               <TooltipContent>{{ $t('chat.sendTemplate') }}</TooltipContent>
             </Tooltip>
-            <Tooltip>
+            <Tooltip v-if="composerMode === 'message'">
               <TooltipTrigger as-child>
                 <button type="button" class="w-9 h-9 rounded-lg hover:bg-white/[0.08] light:hover:bg-gray-200 flex items-center justify-center transition-colors" :aria-label="$t('chat.attachFile')" @click="openFilePicker">
                   <Paperclip class="w-[18px] h-[18px] text-white/40 light:text-gray-500" />
@@ -2984,27 +3072,25 @@ async function sendMediaMessage() {
             <textarea
               ref="messageInputRef"
               v-model="messageInput"
-              :placeholder="$t('chat.typeMessage') + '...'"
+              :placeholder="composerMode === 'note' ? $t('chat.notePlaceholder') : $t('chat.typeMessage') + '...'"
               rows="1"
               class="flex-1 max-md:order-first max-md:basis-full max-md:px-2 bg-transparent text-[14px] text-white light:text-gray-900 placeholder:text-white/30 light:placeholder:text-gray-400 focus:outline-none resize-none min-h-[36px] max-h-[120px] py-2 overflow-y-auto"
               @keydown.enter.exact.prevent="sendMessage"
               @input="handleComposerInput"
             />
-            <button type="submit" :aria-label="$t('chat.send')" class="max-md:ml-auto w-9 h-9 rounded-lg bg-emerald-600 hover:bg-emerald-500 light:bg-emerald-500 light:hover:bg-emerald-600 flex items-center justify-center transition-colors disabled:opacity-50" :disabled="!messageInput.trim() || isSending">
+            <button
+              type="submit"
+              :aria-label="composerMode === 'note' ? $t('chat.saveNoteAction') : $t('chat.send')"
+              class="max-md:ml-auto w-9 h-9 rounded-lg flex items-center justify-center transition-colors disabled:opacity-50"
+              :class="composerMode === 'note' ? 'bg-amber-500 hover:bg-amber-400' : 'bg-emerald-600 hover:bg-emerald-500 light:bg-emerald-500 light:hover:bg-emerald-600'"
+              :disabled="!messageInput.trim() || isSending"
+            >
               <Send class="w-4 h-4 text-white" />
             </button>
           </form>
         </div>
       </template>
     </div>
-
-    <!-- Notes Side Panel -->
-    <ConversationNotes
-      v-if="contactsStore.currentContact && isNotesPanelOpen"
-      :full-width="isMobile"
-      :contact-id="contactsStore.currentContact.id"
-      @close="isNotesPanelOpen = false"
-    />
 
     <!-- Contact Info Panel — Oportunidades/Ocorrências render as sections of
          this same column (spec item 4), not separate side panels. -->

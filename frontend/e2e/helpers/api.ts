@@ -311,6 +311,15 @@ export class ApiHelper {
   }
 
   // Conversation Notes
+  async getMessages(contactId: string): Promise<any[]> {
+    const response = await this.request.get(`${BASE_URL}/api/contacts/${contactId}/messages`)
+    if (!response.ok()) {
+      throw new Error(`Failed to list messages: ${await response.text()}`)
+    }
+    const data = await response.json()
+    return data.data?.messages || []
+  }
+
   async listNotes(contactId: string): Promise<any[]> {
     const response = await this.request.get(`${BASE_URL}/api/contacts/${contactId}/notes`)
     if (!response.ok()) {
