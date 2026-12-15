@@ -116,7 +116,7 @@ function selectTemplate(tpl: any) {
         <LayoutTemplate class="h-5 w-5" />
       </Button>
     </PopoverTrigger>
-    <PopoverContent side="top" align="start" class="w-80 p-0">
+    <PopoverContent side="top" align="start" class="w-80 max-w-[calc(100vw-1rem)] p-0">
       <div class="p-3 border-b">
         <div class="relative">
           <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -129,7 +129,7 @@ function selectTemplate(tpl: any) {
         </div>
       </div>
 
-      <ScrollArea class="h-[300px]">
+      <ScrollArea orientation="vertical" class="h-[300px]">
         <div v-if="isLoading" class="flex items-center justify-center py-8">
           <Loader2 class="h-6 w-6 animate-spin text-muted-foreground" />
         </div>

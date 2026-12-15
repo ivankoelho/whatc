@@ -19,6 +19,8 @@ const props = defineProps<{
   contactId: string
   /** Full-width inside the Notes page: no close button, no fixed side-panel width. */
   embedded?: boolean
+  /** The chat shows one pane at a time: the panel takes it all (and keeps its close button). */
+  fullWidth?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -162,7 +164,7 @@ function formatNoteTime(dateStr: string) {
 </script>
 
 <template>
-  <div id="notes-panel" :class="['flex flex-col bg-[#111113] light:bg-white', embedded ? 'min-w-0 flex-1' : 'w-80 border-l border-white/[0.08] light:border-gray-200']">
+  <div id="notes-panel" :class="['flex flex-col bg-[#111113] light:bg-white', embedded || fullWidth ? 'min-w-0 flex-1' : 'w-80 shrink-0 border-l border-white/[0.08] light:border-gray-200']">
     <!-- Header -->
     <div class="px-4 py-3 border-b border-white/[0.08] light:border-gray-200 flex items-center justify-between">
       <div class="flex items-center gap-2">
@@ -186,7 +188,7 @@ function formatNoteTime(dateStr: string) {
     </div>
 
     <!-- Notes list -->
-    <ScrollArea :ref="(el: any) => notesScroll.scrollAreaRef.value = el" class="flex-1 p-3">
+    <ScrollArea :ref="(el: any) => notesScroll.scrollAreaRef.value = el" orientation="vertical" class="flex-1 p-3">
       <div class="space-y-3">
         <!-- Loading older notes -->
         <div v-if="notesStore.isLoadingOlder" class="flex justify-center py-2">
