@@ -2518,8 +2518,9 @@ async function sendMediaMessage() {
               <!-- Message bubble -->
               <div
                 :id="`message-${message.id}`"
+                tabindex="-1"
                 :class="[
-                  'flex group',
+                  'flex group outline-none',
                   message.direction === 'outgoing' ? 'justify-end' : 'justify-start'
                 ]"
               >
@@ -2819,80 +2820,51 @@ async function sendMediaMessage() {
                   <AlertCircle class="h-3 w-3" />
                   <span>{{ message.error_message || 'Failed to send' }}</span>
                 </span>
-              </div>
-              <!-- Action buttons for incoming messages -->
-              <div v-if="message.direction === 'incoming'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:gap-0 transition-opacity self-center ml-1">
-                <Popover :open="reactionPickerMessageId === message.id" @update:open="(open: boolean) => reactionPickerMessageId = open ? message.id : null">
-                  <PopoverTrigger as-child>
-                    <Button variant="ghost" size="icon" class="h-6 w-6 [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7" :aria-label="$t('chat.addReaction')">
-                      <SmilePlus class="h-3 w-3" aria-hidden="true" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent side="top" class="w-auto p-2">
-                    <div class="flex gap-1">
-                      <button
-                        v-for="emoji in quickReactionEmojis"
-                        :key="emoji"
-                        class="text-lg hover:bg-muted p-1 rounded cursor-pointer"
-                        @click="sendReaction(message.id, emoji)"
-                      >
-                        {{ emoji }}
-                      </button>
-                    </div>
-                  </PopoverContent>
-                </Popover>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-6 w-6 [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7"
-                  :aria-label="$t('chat.reply')"
-                  @click="replyToMessage(message)"
-                >
-                  <Reply class="h-3 w-3" aria-hidden="true" />
-                </Button>
-              </div>
-              <!-- Reply button for outgoing messages (shown on hover) -->
-              <div v-if="message.direction === 'outgoing'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:gap-0 transition-opacity self-center ml-1">
-                <Popover :open="reactionPickerMessageId === message.id" @update:open="(open: boolean) => reactionPickerMessageId = open ? message.id : null">
-                  <PopoverTrigger as-child>
-                    <Button variant="ghost" size="icon" class="h-6 w-6 [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7" :aria-label="$t('chat.addReaction')">
-                      <SmilePlus class="h-3 w-3" aria-hidden="true" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent side="top" class="w-auto p-2">
-                    <div class="flex gap-1">
-                      <button
-                        v-for="emoji in quickReactionEmojis"
-                        :key="emoji"
-                        class="text-lg hover:bg-muted p-1 rounded cursor-pointer"
-                        @click="sendReaction(message.id, emoji)"
-                      >
-                        {{ emoji }}
-                      </button>
-                    </div>
-                  </PopoverContent>
-                </Popover>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-6 w-6 [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7"
-                  :aria-label="$t('chat.reply')"
-                  @click="replyToMessage(message)"
-                >
-                  <Reply class="h-3 w-3" aria-hidden="true" />
-                </Button>
-                <Button
-                  v-if="message.status === 'failed' && message.message_type !== 'template'"
-                  variant="ghost"
-                  size="icon"
-                  class="h-6 w-6 text-destructive hover:text-destructive"
-                  :disabled="retryingMessageId === message.id"
-                  @click="retryMessage(message)"
-                  :title="$t('chat.retrySending')"
-                >
-                  <Loader2 v-if="retryingMessageId === message.id" class="h-3 w-3 animate-spin" />
-                  <RotateCw v-else class="h-3 w-3" />
-                </Button>
+                <!-- Message actions: a small toolbar floating on the bubble's top corner, shown on hover,
+                     keyboard focus or a tap on the message. It takes no room beside the bubble, so both sides
+                     of the conversation sit flush with their margins. -->
+                <div class="absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-full border border-white/10 light:border-gray-200 bg-[#1c1c1f] light:bg-white px-0.5 shadow-md opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity">
+                  <Popover :open="reactionPickerMessageId === message.id" @update:open="(open: boolean) => reactionPickerMessageId = open ? message.id : null">
+                    <PopoverTrigger as-child>
+                      <Button variant="ghost" size="icon" class="h-6 w-6 rounded-full [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7" :aria-label="$t('chat.addReaction')">
+                        <SmilePlus class="h-3 w-3" aria-hidden="true" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent side="top" class="w-auto p-2">
+                      <div class="flex gap-1">
+                        <button
+                          v-for="emoji in quickReactionEmojis"
+                          :key="emoji"
+                          class="text-lg hover:bg-muted p-1 rounded cursor-pointer"
+                          @click="sendReaction(message.id, emoji)"
+                        >
+                          {{ emoji }}
+                        </button>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="h-6 w-6 rounded-full [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7"
+                    :aria-label="$t('chat.reply')"
+                    @click="replyToMessage(message)"
+                  >
+                    <Reply class="h-3 w-3" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    v-if="message.direction === 'outgoing' && message.status === 'failed' && message.message_type !== 'template'"
+                    variant="ghost"
+                    size="icon"
+                    class="h-6 w-6 rounded-full text-destructive hover:text-destructive"
+                    :disabled="retryingMessageId === message.id"
+                    @click="retryMessage(message)"
+                    :title="$t('chat.retrySending')"
+                  >
+                    <Loader2 v-if="retryingMessageId === message.id" class="h-3 w-3 animate-spin" />
+                    <RotateCw v-else class="h-3 w-3" />
+                  </Button>
+                </div>
               </div>
             </div>
             </template>
