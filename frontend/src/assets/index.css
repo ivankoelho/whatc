@@ -292,6 +292,14 @@
   .chat-bubble { max-width: 85%; }
 }
 
+/* Conversation scrollbar: thin and translucent so it does not compete with the messages; solid only when grabbed. */
+.chat-background > [data-orientation="vertical"] {
+  width: 6px;
+  opacity: 0.35;
+  transition: opacity 0.2s;
+}
+.chat-background > [data-orientation="vertical"]:hover { opacity: 0.8; }
+
 /* The resolve label depends on the header's own width, not the window's: the
    side panels can leave a narrow header in a wide window. */
 .chat-header { container-type: inline-size; }
