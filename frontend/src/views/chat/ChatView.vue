@@ -115,6 +115,8 @@ import TemplatePicker from '@/components/chat/TemplatePicker.vue'
 import MediaViewerDialog from '@/components/chat/MediaViewerDialog.vue'
 import ContactInfoPanel from '@/components/chat/ContactInfoPanel.vue'
 import ConversationNotes from '@/components/chat/ConversationNotes.vue'
+import NoteBubble from '@/components/chat/NoteBubble.vue'
+import { buildTimeline, type TimelineItem } from '@/lib/chat-timeline'
 import CallButton from '@/components/calling/CallButton.vue'
 import { useSoftphoneStore } from '@/stores/softphone'
 import { useNotesStore } from '@/stores/notes'
@@ -1687,13 +1689,18 @@ function getDateLabel(dateStr: string): string {
   return `${date.toLocaleDateString(locale.value, { weekday: 'long' })}, ${formatDtDate(dateStr)}`
 }
 
+// Messages and internal notes in one list, ordered by time.
+const timeline = computed(() =>
+  buildTimeline(contactsStore.messages, notesStore.notes, contactsStore.hasMoreMessages))
+
+function timelineAt(item: TimelineItem): string {
+  return item.kind === 'message' ? item.message.created_at : item.note.created_at
+}
+
 function shouldShowDateSeparator(index: number): boolean {
-  const messages = contactsStore.messages
   if (index === 0) return true
-
-  const currentDate = new Date(messages[index].created_at)
-  const prevDate = new Date(messages[index - 1].created_at)
-
+  const currentDate = new Date(timelineAt(timeline.value[index]))
+  const prevDate = new Date(timelineAt(timeline.value[index - 1]))
   return currentDate.toDateString() !== prevDate.toDateString()
 }
 
@@ -2489,20 +2496,26 @@ async function sendMediaMessage() {
                   <span>{{ $t('chat.loadingOlderMessages') }}...</span>
                 </div>
               </div>
+              <!-- Messages and internal notes, in one timeline ordered by time (see buildTimeline) -->
               <template
-                v-for="(message, index) in contactsStore.messages"
-                :key="message.id"
+                v-for="(item, ti) in timeline"
+                :key="item.kind === 'message' ? item.message.id : `note-${item.note.id}`"
               >
                 <!-- Date separator -->
                 <div
-                  v-if="shouldShowDateSeparator(index)"
+                  v-if="shouldShowDateSeparator(ti)"
                   class="flex items-center justify-center my-4"
-                  :data-date-separator="getDateLabel(message.created_at)"
+                  :data-date-separator="getDateLabel(timelineAt(item))"
                 >
                   <div class="px-3 py-1 bg-white/[0.06] light:bg-gray-200 rounded-full text-[11px] text-white/40 light:text-gray-600 font-medium">
-                    {{ getDateLabel(message.created_at) }}
+                    {{ getDateLabel(timelineAt(item)) }}
                   </div>
                 </div>
+
+                <NoteBubble v-if="item.kind === 'note'" :note="item.note" :contact-id="contactsStore.currentContact!.id" />
+
+                <!-- One-item loop: names the message and its index for the (long) bubble markup below -->
+                <template v-else v-for="{ message, index } in [item]" :key="message.id">
 
                 <!-- Unread divider (WhatsApp-style; appears above the first
                      message that arrived while the tab was hidden) -->
@@ -2868,6 +2881,7 @@ async function sendMediaMessage() {
                 </div>
               </div>
             </div>
+                </template>
             </template>
             <!-- Another agent is composing a reply in this conversation -->
             <div
