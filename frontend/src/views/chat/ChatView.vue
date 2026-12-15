@@ -80,7 +80,7 @@ import {
   UserMinus,
   UserX,
   Users,
-  Play,
+  Bot,
   Reply,
   X,
   SmilePlus,
@@ -120,7 +120,7 @@ import { useSoftphoneStore } from '@/stores/softphone'
 import { useNotesStore } from '@/stores/notes'
 import { useHeaderMedia } from '@/composables/useHeaderMedia'
 import { useTypingNotifier } from '@/composables/useTypingNotifier'
-import { CreateContactDialog } from '@/components/shared'
+import { CreateContactDialog, ConfirmDialog } from '@/components/shared'
 import HeaderMediaUpload from '@/components/shared/HeaderMediaUpload.vue'
 import { Info } from 'lucide-vue-next'
 
@@ -150,6 +150,7 @@ const isAssignDialogOpen = ref(false)
 const isTransferring = ref(false)
 const isTransferTeamDialogOpen = ref(false)
 const isResuming = ref(false)
+const isReturnToBotOpen = ref(false)
 // Tracks incoming messages that arrived while the chat is open.
 // Surfaced as a "N unread messages" pill at the top of the chat panel
 // (WhatsApp-style). Click the pill to jump up to the first message of
@@ -2301,14 +2302,6 @@ async function sendMediaMessage() {
               </TooltipTrigger>
               <TooltipContent>{{ $t('chat.assignToAgent') }}</TooltipContent>
             </Tooltip>
-            <Tooltip v-if="activeTransferId">
-              <TooltipTrigger as-child>
-                <Button variant="ghost" size="icon" class="h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100" :disabled="isResuming" :aria-label="$t('chat.resumeChatbot')" @click="resumeChatbot">
-                  <Play class="h-4 w-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{{ $t('chat.resumeChatbot') }}</TooltipContent>
-            </Tooltip>
             <!-- Custom Action Buttons -->
             <Tooltip v-for="action in customActions" :key="action.id">
               <TooltipTrigger as-child>
@@ -2426,14 +2419,24 @@ async function sendMediaMessage() {
                   <Users class="mr-2 h-4 w-4" />
                   <span>{{ $t('chat.transferToTeam') }}</span>
                 </DropdownMenuItem>
-                <DropdownMenuItem v-if="activeTransferId" @click="resumeChatbot" :disabled="isResuming">
-                  <Play class="mr-2 h-4 w-4" />
-                  <span>{{ $t('chat.resumeChatbot') }}</span>
-                </DropdownMenuItem>
                 <DropdownMenuItem @click="isInfoPanelOpen = !isInfoPanelOpen">
                   <Info class="mr-2 h-4 w-4" />
                   <span>{{ isInfoPanelOpen ? $t('chat.hideContactDetails') : $t('chat.viewContactDetails') }}</span>
                 </DropdownMenuItem>
+                <!-- Ends the attendance and releases the contact: last, apart, in red, and only after a confirmation.
+                     It used to be a one-click ▶ in the header that new agents took for "start". -->
+                <template v-if="activeTransferId">
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    data-testid="return-to-bot"
+                    class="text-destructive focus:text-destructive"
+                    :disabled="isResuming"
+                    @click="isReturnToBotOpen = true"
+                  >
+                    <Bot class="mr-2 h-4 w-4" />
+                    <span>{{ $t('chat.returnToBot') }}</span>
+                  </DropdownMenuItem>
+                </template>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -3401,6 +3404,16 @@ async function sendMediaMessage() {
 
     <!-- Add Contact Dialog -->
     <CreateContactDialog v-model:open="isAddContactOpen" @created="onContactCreated" />
+    <ConfirmDialog
+      v-model:open="isReturnToBotOpen"
+      :title="$t('chat.returnToBotTitle')"
+      :description="$t('chat.returnToBotDesc')"
+      :confirm-label="$t('chat.returnToBot')"
+      :cancel-label="$t('common.cancel')"
+      variant="destructive"
+      :is-submitting="isResuming"
+      @confirm="resumeChatbot().finally(() => (isReturnToBotOpen = false))"
+    />
 
     <!-- In-app media viewer (lightbox) -->
     <MediaViewerDialog
