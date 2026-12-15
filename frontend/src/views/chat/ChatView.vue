@@ -337,6 +337,20 @@ const isConversationResolved = computed(
   () => contactsStore.currentContact?.contact_status === 'resolved'
 )
 // Concluding is part of attending: chat:write is enough (see canSetContactStatus in the backend)
+const conversationState = computed(() => {
+  const c = contactsStore.currentContact
+  const status = c?.contact_status ?? 'new'
+  const base = status === 'resolved' ? t('chat.statusResolved') : status === 'in_progress' ? t('chat.statusInProgress') : t('chat.statusNew')
+  const owner = status === 'resolved' || !c?.assigned_user_id
+    ? ''
+    : c.assigned_user_id === authStore.user?.id ? t('chat.stateWithYou') : (c.assigned_user_name || '')
+  const tone = status === 'resolved'
+    ? 'bg-white/[0.08] text-white/60 light:bg-gray-100 light:text-gray-600'
+    : status === 'in_progress'
+      ? 'bg-emerald-500/15 text-emerald-300 light:bg-emerald-50 light:text-emerald-700'
+      : 'bg-sky-500/15 text-sky-300 light:bg-sky-50 light:text-sky-700'
+  return { label: owner ? `${base} · ${owner}` : base, tone }
+})
 const canChangeStatus = computed(() => canChangeConversationStatus((r, a) => authStore.hasPermission(r, a)))
 
 async function toggleConversationStatus() {
@@ -2273,8 +2287,15 @@ async function sendMediaMessage() {
                   {{ $t('chat.marketingOptOut', 'Marketing Opt-out') }}
                 </Badge>
               </div>
-              <p class="truncate text-[11px] text-white/50 light:text-gray-500">
-                {{ contactsStore.currentContact.phone_number }}
+              <p class="flex min-w-0 items-center gap-1.5 text-[11px] text-white/50 light:text-gray-500">
+                <!-- Where the attendance stands, in words: new agents could not tell it from the icons -->
+                <span
+                  data-testid="conversation-state"
+                  class="shrink-0 rounded-full px-1.5 py-px font-medium"
+                  :class="conversationState.tone"
+                  :aria-label="$t('chat.conversationStatus', { status: conversationState.label })"
+                >{{ conversationState.label }}</span>
+                <span class="truncate">{{ contactsStore.currentContact.phone_number }}</span>
               </p>
             </div>
           </div>
@@ -2293,14 +2314,6 @@ async function sendMediaMessage() {
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{{ $t('phone.callByPhone') }}</TooltipContent>
-            </Tooltip>
-            <Tooltip v-if="canAssignContacts">
-              <TooltipTrigger as-child>
-                <Button variant="ghost" size="icon" class="h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100" :aria-label="$t('chat.assignToAgent')" @click="isAssignDialogOpen = true">
-                  <UserPlus class="h-4 w-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{{ $t('chat.assignToAgent') }}</TooltipContent>
             </Tooltip>
             <!-- Custom Action Buttons -->
             <Tooltip v-for="action in customActions" :key="action.id">
@@ -2344,18 +2357,19 @@ async function sendMediaMessage() {
               v-if="canChangeStatus"
               variant="ghost"
               size="sm"
-              class="h-8 gap-1.5 px-2 text-xs font-medium"
+              class="h-8 gap-1.5 px-2.5 text-xs font-medium"
               :class="isConversationResolved
                 ? 'text-white/60 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100'
-                : 'text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 light:text-emerald-600 light:hover:bg-emerald-50'"
+                : 'bg-emerald-600 text-white hover:bg-emerald-500 hover:text-white light:bg-emerald-600 light:text-white light:hover:bg-emerald-700'"
               :disabled="isChangingStatus"
               :aria-label="isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation')"
               :title="isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation')"
               @click="toggleConversationStatus"
             >
               <component :is="isConversationResolved ? RotateCcw : CheckCircle2" class="h-4 w-4" />
-              <!-- Label hidden below sm: at phone width the header cannot carry it plus the pin and the other actions. The accessible name stays. -->
+              <!-- Always a word: the short one at phone width, where the header cannot carry the full one. -->
               <span class="hidden sm:inline">{{ isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation') }}</span>
+              <span class="sm:hidden">{{ isConversationResolved ? $t('chat.reopenShort') : $t('chat.resolveShort') }}</span>
             </Button>
             <Tooltip>
               <TooltipTrigger as-child>
@@ -2404,37 +2418,45 @@ async function sendMediaMessage() {
                   <MoreVertical class="h-4 w-4" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuLabel>{{ $t('chat.contactOptions') }}</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem v-if="canAssignContacts" @click="isAssignDialogOpen = true">
-                  <UserPlus class="mr-2 h-4 w-4" />
-                  <span>{{ $t('chat.assignToAgent') }}</span>
+              <DropdownMenuContent align="end" class="w-72">
+                <DropdownMenuLabel class="text-xs font-normal text-muted-foreground">{{ $t('chat.menuOwnerGroup') }}</DropdownMenuLabel>
+                <DropdownMenuItem v-if="canAssignContacts" class="items-start" @click="isAssignDialogOpen = true">
+                  <UserPlus class="mr-2 mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <div>{{ $t('chat.assignToAgent') }}</div>
+                    <div class="text-xs text-muted-foreground">{{ $t('chat.assignToAgentHint') }}</div>
+                  </div>
                 </DropdownMenuItem>
-                <DropdownMenuItem @click="openTransferAgentDialog" :disabled="isTransferring">
-                  <UserX class="mr-2 h-4 w-4" />
-                  <span>{{ $t('chat.transferToAgent') }}</span>
+                <DropdownMenuItem class="items-start" :disabled="isTransferring" @click="openTransferAgentDialog">
+                  <UserX class="mr-2 mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <div>{{ $t('chat.transferToAgent') }}</div>
+                    <div class="text-xs text-muted-foreground">{{ $t('chat.transferToAgentHint') }}</div>
+                  </div>
                 </DropdownMenuItem>
-                <DropdownMenuItem @click="openTransferTeamDialog" :disabled="isTransferring">
-                  <Users class="mr-2 h-4 w-4" />
-                  <span>{{ $t('chat.transferToTeam') }}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem @click="isInfoPanelOpen = !isInfoPanelOpen">
-                  <Info class="mr-2 h-4 w-4" />
-                  <span>{{ isInfoPanelOpen ? $t('chat.hideContactDetails') : $t('chat.viewContactDetails') }}</span>
+                <DropdownMenuItem class="items-start" :disabled="isTransferring" @click="openTransferTeamDialog">
+                  <Users class="mr-2 mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <div>{{ $t('chat.transferToTeam') }}</div>
+                    <div class="text-xs text-muted-foreground">{{ $t('chat.transferToTeamHint') }}</div>
+                  </div>
                 </DropdownMenuItem>
                 <!-- Ends the attendance and releases the contact: last, apart, in red, and only after a confirmation.
                      It used to be a one-click ▶ in the header that new agents took for "start". -->
                 <template v-if="activeTransferId">
                   <DropdownMenuSeparator />
+                  <DropdownMenuLabel class="text-xs font-normal text-muted-foreground">{{ $t('chat.menuEndGroup') }}</DropdownMenuLabel>
                   <DropdownMenuItem
                     data-testid="return-to-bot"
-                    class="text-destructive focus:text-destructive"
+                    class="items-start text-destructive focus:text-destructive"
                     :disabled="isResuming"
                     @click="isReturnToBotOpen = true"
                   >
-                    <Bot class="mr-2 h-4 w-4" />
-                    <span>{{ $t('chat.returnToBot') }}</span>
+                    <Bot class="mr-2 mt-0.5 h-4 w-4 shrink-0" />
+                    <div>
+                      <div>{{ $t('chat.returnToBot') }}</div>
+                      <div class="text-xs opacity-80">{{ $t('chat.returnToBotHint') }}</div>
+                    </div>
                   </DropdownMenuItem>
                 </template>
               </DropdownMenuContent>

@@ -25,13 +25,13 @@ const DB_URL = process.env.TEST_DATABASE_URL || 'postgres://whatomate:whatomate@
 // that constant has to grow with it.
 const CHAT_MIN_WIDTH = 480
 
-// Which controls the chat header shows depends on the contact and the user: "assign" needs contacts:write,
+// Which controls the chat header shows depends on the contact and the user:
 // "return to bot" (in the options menu) needs an active agent transfer, "resolve" needs the status permission, and call buttons and
 // custom actions come from the organisation. The geometry rules only mean something at the header's widest, so
 // this spec never trusts "the first contact in the database": it seeds its own contact with an active transfer
 // and asserts the exact inventory below before measuring anything.
 const EXPECTED_HEADER_KINDS = { pin: 1, resolve: 1, notes: 1, info: 1, menu: 1 }
-const MIN_HEADER_CONTROLS = 6 // pin, resolve, notes, info, menu + assign
+const MIN_HEADER_CONTROLS = 5 // pin, resolve, notes, info, menu
 
 type ControlKind = 'pin' | 'resolve' | 'notes' | 'info' | 'menu' | 'icon'
 
@@ -111,8 +111,8 @@ const intersects = (a: Rect, b: Rect) => a.x < b.right - 0.5 && a.right > b.x + 
 
 /**
  * The header must be at its widest, otherwise the geometry rules below prove less than they claim: all of pin,
- * resolve, notes, info and the options menu exactly once, plus the two icon actions that need an assignable
- * contact (assign) - at least MIN_HEADER_CONTROLS controls in all. "Return to bot" is in the options menu, not the header.
+ * resolve, notes, info and the options menu exactly once - at least MIN_HEADER_CONTROLS controls in all. Assigning
+ * and "return to bot" are in the options menu, not the header.
  * A header that silently lost a control would make every layout assertion easier to pass.
  */
 function expectWidestHeader(s: Snapshot, where: string) {
@@ -121,7 +121,6 @@ function expectWidestHeader(s: Snapshot, where: string) {
   for (const [k, n] of Object.entries(EXPECTED_HEADER_KINDS)) {
     expect(count(k as ControlKind), `${where}: header must have exactly ${n} "${k}" control (found: ${kinds.join(', ')})`).toBe(n)
   }
-  expect(count('icon'), `${where}: header must have the assign icon action (found: ${kinds.join(', ')})`).toBeGreaterThanOrEqual(1)
   expect(s.headerControls.length, `${where}: header controls`).toBeGreaterThanOrEqual(MIN_HEADER_CONTROLS)
 }
 
