@@ -124,7 +124,7 @@ import { useHeaderMedia } from '@/composables/useHeaderMedia'
 import { useTypingNotifier } from '@/composables/useTypingNotifier'
 import { CreateContactDialog } from '@/components/shared'
 import HeaderMediaUpload from '@/components/shared/HeaderMediaUpload.vue'
-import { Info } from 'lucide-vue-next'
+import { Info, Lock } from 'lucide-vue-next'
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -148,6 +148,13 @@ const messageInput = ref('')
 const messagesEndRef = ref<HTMLElement | null>(null)
 const messageInputRef = ref<HTMLTextAreaElement | null>(null)
 const isSending = ref(false)
+// The composer writes either a message to the customer or an internal note (never sent to the customer).
+const composerMode = ref<'message' | 'note'>('message')
+function setComposerMode(mode: 'message' | 'note') {
+  composerMode.value = mode
+  if (mode === 'note') contactsStore.clearReplyingTo() // a note answers no message
+  nextTick(() => messageInputRef.value?.focus())
+}
 const isAssignDialogOpen = ref(false)
 const isTransferring = ref(false)
 const isTransferTeamDialogOpen = ref(false)
@@ -224,6 +231,7 @@ watch(isMobile, (mobile) => {
   if (mobile) isInfoPanelOpen.value = false
 }, { immediate: true })
 watch(() => contactsStore.currentContact?.id, () => {
+  composerMode.value = 'message'
   if (isMobile.value) isNotesPanelOpen.value = false
   if (isMobile.value || !infoFitsRow.value) isInfoPanelOpen.value = false
 })
@@ -998,6 +1006,7 @@ function sendFailureMessage(error: unknown): string {
 }
 
 async function sendMessage() {
+  if (composerMode.value === 'note') return saveNoteFromComposer()
   if (!messageInput.value.trim() || !contactsStore.currentContact) return
 
   isSending.value = true
@@ -1016,6 +1025,26 @@ async function sendMessage() {
     scrollToBottom()
   } catch (error) {
     toast.error(sendFailureMessage(error))
+  } finally {
+    isSending.value = false
+  }
+}
+
+// Saves the composer text as an internal note: it goes to the notes store only, never through sendMessage.
+// The composer then goes back to Message, so the next text is not a note by accident.
+async function saveNoteFromComposer() {
+  const content = messageInput.value.trim()
+  if (!content || !contactsStore.currentContact || isSending.value) return
+  isSending.value = true
+  try {
+    await notesStore.createNote(contactsStore.currentContact.id, content)
+    messageInput.value = ''
+    composerMode.value = 'message'
+    resetTextareaHeight()
+    await nextTick()
+    scrollToBottom()
+  } catch {
+    toast.error(t('chat.noteAddFailed'))
   } finally {
     isSending.value = false
   }
@@ -1066,7 +1095,8 @@ function autoResizeTextarea() {
 function handleComposerInput() {
   autoResizeTextarea()
   const contactId = contactsStore.currentContact?.id
-  if (contactId) notifyTyping(contactId)
+  // Writing a note is not replying: other agents are not told someone is typing.
+  if (contactId && composerMode.value === 'message') notifyTyping(contactId)
 }
 
 function resetTextareaHeight() {
@@ -1484,6 +1514,7 @@ function _toggleReactionPicker(messageId: string) {
 void _toggleReactionPicker // Suppress unused warning
 
 function replyToMessage(message: Message) {
+  composerMode.value = 'message'
   contactsStore.setReplyingTo(message)
   nextTick(() => {
     messageInputRef.value?.focus()
@@ -2932,8 +2963,38 @@ async function sendMediaMessage() {
         </div>
 
         <!-- Message Input -->
-        <div class="p-4 max-md:p-2 border-t border-white/[0.08] light:border-gray-200 bg-[#0f0f10] light:bg-white">
-          <form @submit.prevent="sendMessage" class="flex items-center gap-2 max-md:flex-wrap max-md:gap-1 p-2 rounded-xl bg-white/[0.06] light:bg-gray-100 border border-white/[0.08] light:border-gray-200">
+        <div class="p-4 pt-2 max-md:p-2 border-t border-white/[0.08] light:border-gray-200 bg-[#0f0f10] light:bg-white">
+          <!-- Message or internal note: the note mode is amber end to end, so it cannot pass for a message -->
+          <div class="mb-2 inline-flex gap-0.5 rounded-lg bg-white/[0.06] light:bg-gray-100 p-0.5 text-xs" role="group">
+            <button
+              type="button"
+              data-testid="composer-mode-message"
+              :aria-pressed="composerMode === 'message'"
+              class="rounded-md px-3 py-1 transition-colors"
+              :class="composerMode === 'message' ? 'bg-white/[0.1] text-white light:bg-white light:text-gray-900 light:shadow-sm' : 'text-white/50 light:text-gray-500 hover:text-white light:hover:text-gray-900'"
+              @click="setComposerMode('message')"
+            >
+              {{ $t('chat.composerMessage') }}
+            </button>
+            <button
+              type="button"
+              data-testid="composer-mode-note"
+              :aria-pressed="composerMode === 'note'"
+              class="flex items-center gap-1 rounded-md px-3 py-1 transition-colors"
+              :class="composerMode === 'note' ? 'bg-amber-500/15 text-amber-400 light:bg-amber-100 light:text-amber-700' : 'text-white/50 light:text-gray-500 hover:text-white light:hover:text-gray-900'"
+              @click="setComposerMode('note')"
+            >
+              <Lock class="h-3 w-3" aria-hidden="true" />
+              {{ $t('chat.composerNote') }}
+            </button>
+          </div>
+          <form
+            @submit.prevent="sendMessage"
+            class="flex items-center gap-2 max-md:flex-wrap max-md:gap-1 p-2 rounded-xl border"
+            :class="composerMode === 'note'
+              ? 'bg-amber-500/10 border-amber-500/40 light:bg-amber-50 light:border-amber-300'
+              : 'bg-white/[0.06] light:bg-gray-100 border-white/[0.08] light:border-gray-200'"
+          >
             <Tooltip>
               <TooltipTrigger as-child>
                 <span>
@@ -2956,7 +3017,7 @@ async function sendMediaMessage() {
               </TooltipTrigger>
               <TooltipContent>{{ $t('chat.emoji') }}</TooltipContent>
             </Tooltip>
-            <Tooltip>
+            <Tooltip v-if="composerMode === 'message'">
               <TooltipTrigger as-child>
                 <span>
                   <CannedResponsePicker
@@ -2969,7 +3030,7 @@ async function sendMediaMessage() {
               </TooltipTrigger>
               <TooltipContent>{{ $t('chat.cannedResponses') }}</TooltipContent>
             </Tooltip>
-            <Tooltip>
+            <Tooltip v-if="composerMode === 'message'">
               <TooltipTrigger as-child>
                 <span ref="templatePickerRef">
                   <TemplatePicker
@@ -2980,7 +3041,7 @@ async function sendMediaMessage() {
               </TooltipTrigger>
               <TooltipContent>{{ $t('chat.sendTemplate') }}</TooltipContent>
             </Tooltip>
-            <Tooltip>
+            <Tooltip v-if="composerMode === 'message'">
               <TooltipTrigger as-child>
                 <button type="button" class="w-9 h-9 rounded-lg hover:bg-white/[0.08] light:hover:bg-gray-200 flex items-center justify-center transition-colors" :aria-label="$t('chat.attachFile')" @click="openFilePicker">
                   <Paperclip class="w-[18px] h-[18px] text-white/40 light:text-gray-500" />
@@ -2998,13 +3059,19 @@ async function sendMediaMessage() {
             <textarea
               ref="messageInputRef"
               v-model="messageInput"
-              :placeholder="$t('chat.typeMessage') + '...'"
+              :placeholder="composerMode === 'note' ? $t('chat.notePlaceholder') : $t('chat.typeMessage') + '...'"
               rows="1"
               class="flex-1 max-md:order-first max-md:basis-full max-md:px-2 bg-transparent text-[14px] text-white light:text-gray-900 placeholder:text-white/30 light:placeholder:text-gray-400 focus:outline-none resize-none min-h-[36px] max-h-[120px] py-2 overflow-y-auto"
               @keydown.enter.exact.prevent="sendMessage"
               @input="handleComposerInput"
             />
-            <button type="submit" :aria-label="$t('chat.send')" class="max-md:ml-auto w-9 h-9 rounded-lg bg-emerald-600 hover:bg-emerald-500 light:bg-emerald-500 light:hover:bg-emerald-600 flex items-center justify-center transition-colors disabled:opacity-50" :disabled="!messageInput.trim() || isSending">
+            <button
+              type="submit"
+              :aria-label="composerMode === 'note' ? $t('chat.saveNoteAction') : $t('chat.send')"
+              class="max-md:ml-auto w-9 h-9 rounded-lg flex items-center justify-center transition-colors disabled:opacity-50"
+              :class="composerMode === 'note' ? 'bg-amber-500 hover:bg-amber-400' : 'bg-emerald-600 hover:bg-emerald-500 light:bg-emerald-500 light:hover:bg-emerald-600'"
+              :disabled="!messageInput.trim() || isSending"
+            >
               <Send class="w-4 h-4 text-white" />
             </button>
           </form>
