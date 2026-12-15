@@ -213,68 +213,67 @@ export class ChatPage extends BasePage {
     await this.sendMessage(replyText)
   }
 
-  // Notes panel helpers
+  // Internal notes: bubbles in the timeline, the composer's Note mode and the header's notes list
   get notesButton(): Locator {
     return this.page.locator('#notes-button')
-  }
-
-  get notesPanel(): Locator {
-    return this.page.locator('#notes-panel')
   }
 
   get notesBadge(): Locator {
     return this.page.locator('#notes-badge')
   }
 
-  get noteInput(): Locator {
-    return this.notesPanel.locator('textarea').last()
+  get notesList(): Locator {
+    return this.page.locator('[data-testid="notes-list"]')
   }
 
-  async openNotesPanel() {
+  get notesListItems(): Locator {
+    return this.notesList.locator('[data-testid="notes-list-item"]')
+  }
+
+  async openNotesList() {
     await this.notesButton.click()
-    await this.notesPanel.waitFor({ state: 'visible' })
+    await this.notesList.waitFor({ state: 'visible' })
   }
 
-  async closeNotesPanel() {
-    // The close button is the button with X in the panel header (first button in panel)
-    const headerBtn = this.notesPanel.locator('button').first()
-    await headerBtn.click()
-    await this.notesPanel.waitFor({ state: 'hidden' })
+  get noteModeButton(): Locator {
+    return this.page.locator('[data-testid="composer-mode-note"]')
   }
 
-  async addNote(content: string) {
+  get messageModeButton(): Locator {
+    return this.page.locator('[data-testid="composer-mode-message"]')
+  }
+
+  // The composer's placeholder changes in Note mode, so it has its own locator.
+  get noteInput(): Locator {
+    return this.page.locator('textarea[placeholder*="note" i]')
+  }
+
+  async writeNote(content: string) {
+    await this.noteModeButton.click()
     await this.noteInput.fill(content)
     await this.noteInput.press('Enter')
   }
 
-  getNoteCard(content: string): Locator {
-    return this.notesPanel.locator('.group').filter({ hasText: content }).first()
+  noteBubble(content: string): Locator {
+    return this.page.locator('[data-testid="note-bubble"]').filter({ hasText: content }).first()
   }
 
   async editNote(oldContent: string, newContent: string) {
-    const noteCard = this.getNoteCard(oldContent)
-    await noteCard.scrollIntoViewIfNeeded()
-    await noteCard.hover()
-    // Action buttons use group-hover opacity — force click to bypass visibility check
-    const actionBtns = noteCard.locator('button.h-5.w-5')
-    await actionBtns.first().click({ force: true })
-    // After clicking edit, the text moves from <p> to textarea value,
-    // so the hasText-based noteCard locator becomes stale.
-    // Find the edit textarea + Save button directly in the panel.
-    const editCard = this.notesPanel.locator('.group').filter({ has: this.page.getByRole('button', { name: /Save/i }) })
-    const editTextarea = editCard.locator('textarea')
-    await editTextarea.waitFor({ state: 'visible', timeout: 5000 })
-    await editTextarea.fill(newContent)
-    await editCard.getByRole('button', { name: /Save/i }).click()
+    const bubble = this.noteBubble(oldContent)
+    await bubble.scrollIntoViewIfNeeded()
+    await bubble.hover()
+    await bubble.getByRole('button', { name: 'Edit note' }).click()
+    // The text moves into the editor, so find the bubble by its Save button from here on.
+    const editing = this.page.locator('[data-testid="note-bubble"]').filter({ has: this.page.getByRole('button', { name: 'Save' }) })
+    await editing.locator('textarea').fill(newContent)
+    await editing.getByRole('button', { name: 'Save' }).click()
   }
 
   async deleteNote(content: string) {
-    const noteCard = this.getNoteCard(content)
-    await noteCard.scrollIntoViewIfNeeded()
-    await noteCard.hover()
-    // Action buttons use group-hover opacity — force click
-    const actionBtns = noteCard.locator('button.h-5.w-5')
-    await actionBtns.last().click({ force: true })
+    const bubble = this.noteBubble(content)
+    await bubble.scrollIntoViewIfNeeded()
+    await bubble.hover()
+    await bubble.getByRole('button', { name: 'Delete note' }).click()
   }
 
   // Account tabs helpers

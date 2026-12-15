@@ -1,169 +1,129 @@
 import { test, expect, request as playwrightRequest } from '@playwright/test'
+import { Client } from 'pg'
 import { loginAsAdmin } from '../../helpers'
 import { ApiHelper } from '../../helpers/api'
 import { ChatPage } from '../../pages'
-import { createTestScope, SUPER_ADMIN } from '../../framework'
+import { createTestScope } from '../../framework'
 
+/**
+ * Internal notes live in the conversation: amber bubbles in the timeline, written from the composer's Note
+ * mode, and a list in the header to read them all and jump to one. A note never goes to the customer.
+ */
+
+const DB_URL = process.env.TEST_DATABASE_URL || 'postgres://whatomate:whatomate@127.0.0.1:5432/whatomate'
 const scope = createTestScope('conversation-notes')
 
-// Helper to clean up all notes for a contact using both superadmin and test admin
-// (creator-only delete means we need to try both users)
-async function cleanupNotes(api: ApiHelper, contactId: string) {
+async function withApi<T>(fn: (api: ApiHelper) => Promise<T>): Promise<T> {
+  const ctx = await playwrightRequest.newContext()
   try {
-    const notes = await api.listNotes(contactId)
-    for (const note of notes) {
-      try { await api.deleteNote(contactId, note.id) } catch { /* ignore */ }
-    }
-  } catch { /* ignore */ }
+    const api = new ApiHelper(ctx)
+    await api.loginAsAdmin()
+    return await fn(api)
+  } finally {
+    await ctx.dispose()
+  }
 }
 
-async function cleanupAllNotes(contactId: string) {
-  // Try with superadmin first (for notes created via manual UI testing)
-  const ctx1 = await playwrightRequest.newContext()
-  const superApi = new ApiHelper(ctx1)
-  await superApi.login(SUPER_ADMIN.email, SUPER_ADMIN.password)
-  await cleanupNotes(superApi, contactId)
-  await ctx1.dispose()
-  // Then with test admin (for notes created by test user)
-  const ctx2 = await playwrightRequest.newContext()
-  const testApi = new ApiHelper(ctx2)
-  await testApi.loginAsAdmin()
-  await cleanupNotes(testApi, contactId)
-  await ctx2.dispose()
-}
-
-test.describe('Conversation Notes - UI', () => {
-  test.describe.configure({ mode: 'serial' }) // Tests share contact state
-  test.setTimeout(60000)
+test.describe('Conversation notes', () => {
+  test.describe.configure({ mode: 'serial' }) // the tests share one contact
+  test.setTimeout(60_000)
   let chatPage: ChatPage
   let contactId: string
 
   test.beforeAll(async () => {
-    const reqContext = await playwrightRequest.newContext()
-    const api = new ApiHelper(reqContext)
-    await api.loginAsAdmin()
-    let contacts = await api.getContacts()
-    if (contacts.length === 0) {
-      await api.createContact(scope.phone(), scope.name('ui-contact'))
-      contacts = await api.getContacts()
-    }
-    contactId = contacts[0].id
-    await cleanupNotes(api, contactId)
-    await reqContext.dispose()
+    // A fresh contact: no message from the customer, so the 24h window is closed.
+    contactId = await withApi(async (api) => (await api.createContact(scope.phone(), scope.name('notes'))).id)
   })
 
   test.beforeEach(async ({ page }) => {
+    await withApi(async (api) => {
+      for (const note of await api.listNotes(contactId)) await api.deleteNote(contactId, note.id)
+    })
     await loginAsAdmin(page)
     chatPage = new ChatPage(page)
     await chatPage.goto(contactId)
   })
 
-  test('should show notes button when a contact is selected', async () => {
-    await expect(chatPage.notesButton).toBeVisible()
+  test('a note written in Note mode shows in the conversation and is never sent', async () => {
+    const content = `E2E note ${Date.now()}`
+    await chatPage.writeNote(content)
+
+    await expect(chatPage.noteBubble(content)).toBeVisible()
+    await expect(chatPage.noteBubble(content)).toContainText('Internal note')
+    // Back to Message, so the next text is not a note by accident.
+    await expect(chatPage.messageModeButton).toHaveAttribute('aria-pressed', 'true')
+    // Nothing went out as a message (the 24h window is closed, too).
+    const messages = await withApi((api) => api.getMessages(contactId))
+    expect(JSON.stringify(messages)).not.toContain(content)
+    expect((await withApi((api) => api.listNotes(contactId))).map((n) => n.content)).toContain(content)
   })
 
-  test('should open and close notes panel', async () => {
-    await chatPage.openNotesPanel()
-    await expect(chatPage.notesPanel).toBeVisible()
-
-    await chatPage.closeNotesPanel()
-    await expect(chatPage.notesPanel).not.toBeVisible()
-  })
-
-  test('should show empty state when no notes exist', async ({ page }) => {
-    await cleanupAllNotes(contactId)
-
-    await chatPage.goto(contactId)
-    await chatPage.openNotesPanel()
-    await expect(page.getByText('No notes yet')).toBeVisible()
-  })
-
-  test('should create a note via Enter key', async () => {
-    await chatPage.openNotesPanel()
-
-    const noteContent = `E2E note ${Date.now()}`
-    await chatPage.addNote(noteContent)
-
-    await chatPage.expectToast('Note added')
-    await expect(chatPage.getNoteCard(noteContent)).toBeVisible()
-  })
-
-  test('should edit own note', async () => {
-    await cleanupAllNotes(contactId)
-    const reqContext = await playwrightRequest.newContext()
-    const api = new ApiHelper(reqContext)
-    await api.loginAsAdmin()
-    const note = await api.createNote(contactId, `Edit me ${Date.now()}`)
-    await reqContext.dispose()
-
-    await chatPage.goto(contactId)
-    await chatPage.openNotesPanel()
-
-    const updatedContent = `Updated ${Date.now()}`
-    await chatPage.editNote(note.content, updatedContent)
-
-    await chatPage.expectToast('Note updated')
-    await expect(chatPage.getNoteCard(updatedContent)).toBeVisible()
-  })
-
-  test('should delete own note', async ({ page }) => {
-    await cleanupAllNotes(contactId)
-    const reqContext = await playwrightRequest.newContext()
-    const api = new ApiHelper(reqContext)
-    await api.loginAsAdmin()
-    const note = await api.createNote(contactId, `Delete me ${Date.now()}`)
-    await reqContext.dispose()
-
-    await chatPage.goto(contactId)
-    await chatPage.openNotesPanel()
-
-    page.on('dialog', dialog => dialog.accept())
-    await chatPage.deleteNote(note.content)
-
-    await chatPage.expectToast('Note deleted')
-    await expect(chatPage.getNoteCard(note.content)).not.toBeVisible()
-  })
-
-  test('should show badge count when panel is closed', async () => {
-    await cleanupAllNotes(contactId)
-    const reqContext = await playwrightRequest.newContext()
-    const api = new ApiHelper(reqContext)
-    await api.loginAsAdmin()
-    await api.createNote(contactId, `Badge test ${Date.now()}`)
-    await reqContext.dispose()
-
-    await chatPage.goto(contactId)
-    await chatPage.page.waitForTimeout(1000)
-
-    await expect(chatPage.notesBadge).toBeVisible()
-  })
-
-  test('should not create empty note', async () => {
-    await chatPage.openNotesPanel()
-
+  test('an empty note is not saved', async () => {
+    await chatPage.noteModeButton.click()
     await chatPage.noteInput.fill('   ')
     await chatPage.noteInput.press('Enter')
-
-    const toast = chatPage.page.locator('[data-sonner-toast]').filter({ hasText: 'Note added' })
-    await expect(toast).not.toBeVisible()
+    await chatPage.page.waitForTimeout(500)
+    expect(await withApi((api) => api.listNotes(contactId))).toHaveLength(0)
   })
 
-  test('should persist notes across panel open/close', async () => {
-    await cleanupAllNotes(contactId)
-    const noteContent = `Persist ${Date.now()}`
-    const reqContext = await playwrightRequest.newContext()
-    const api = new ApiHelper(reqContext)
-    await api.loginAsAdmin()
-    await api.createNote(contactId, noteContent)
-    await reqContext.dispose()
-
+  test('the author edits and deletes a note from its bubble', async () => {
+    const note = await withApi((api) => api.createNote(contactId, `Edit me ${Date.now()}`))
     await chatPage.goto(contactId)
 
-    await chatPage.openNotesPanel()
-    await expect(chatPage.getNoteCard(noteContent)).toBeVisible()
+    const updated = `Updated ${Date.now()}`
+    await chatPage.editNote(note.content, updated)
+    await chatPage.expectToast('Note updated')
+    await expect(chatPage.noteBubble(updated)).toBeVisible()
 
-    await chatPage.closeNotesPanel()
-    await chatPage.openNotesPanel()
-    await expect(chatPage.getNoteCard(noteContent)).toBeVisible()
+    chatPage.page.once('dialog', (dialog) => dialog.accept())
+    await chatPage.deleteNote(updated)
+    await chatPage.expectToast('Note deleted')
+    await expect(chatPage.noteBubble(updated)).toHaveCount(0)
+  })
+
+  test('the notes list shows each note in full, with a count on the button', async () => {
+    const long = `Long note ${Date.now()} ` + 'detail '.repeat(80)
+    await withApi((api) => api.createNote(contactId, long))
+    await chatPage.goto(contactId)
+
+    await expect(chatPage.notesBadge).toHaveText('1')
+    await chatPage.openNotesList()
+    await expect(chatPage.notesListItems).toHaveCount(1)
+    await expect(chatPage.notesListItems.first()).toContainText(long.trim())
+  })
+
+  test('switching contact goes back to Message mode', async () => {
+    const other = await withApi(async (api) => (await api.createContact(scope.phone(), scope.name('other'))).id)
+    await chatPage.noteModeButton.click()
+    await chatPage.goto(other)
+    await expect(chatPage.messageModeButton).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('"Show in conversation" loads older messages up to a note and highlights it', async () => {
+    const note = await withApi((api) => api.createNote(contactId, `Old note ${Date.now()}`))
+    // 80 messages from three days ago and the note in the middle of them: far beyond the first page.
+    const db = new Client({ connectionString: DB_URL })
+    await db.connect()
+    try {
+      await db.query(
+        `INSERT INTO messages (id, organization_id, whats_app_account, contact_id, direction, message_type, content, status, created_at, updated_at)
+         SELECT gen_random_uuid(), organization_id, 'test-account', id, CASE WHEN g % 2 = 0 THEN 'incoming' ELSE 'outgoing' END,
+                'text', 'Old message ' || g, 'delivered', NOW() - interval '3 days' + g * interval '5 minutes', NOW()
+         FROM contacts, generate_series(1, 80) g WHERE id = $1`,
+        [contactId],
+      )
+      await db.query(`UPDATE conversation_notes SET created_at = NOW() - interval '3 days' + interval '52 minutes' WHERE id = $1`, [note.id])
+    } finally {
+      await db.end()
+    }
+    await chatPage.goto(contactId)
+    await expect(chatPage.noteBubble(note.content)).toHaveCount(0) // its day is not loaded yet
+
+    await chatPage.openNotesList()
+    await chatPage.notesListItems.filter({ hasText: note.content }).getByRole('button', { name: 'Show in conversation' }).click()
+
+    const bubble = chatPage.page.locator(`#note-${note.id}`)
+    await expect(bubble).toBeInViewport({ timeout: 15_000 })
+    await expect(bubble).toHaveClass(/highlight-message/)
   })
 })

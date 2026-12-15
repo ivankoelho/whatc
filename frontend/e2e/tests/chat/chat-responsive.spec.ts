@@ -4,7 +4,7 @@ import { loginAsAdmin, ApiHelper } from '../../helpers'
 import { createTestScope } from '../../framework'
 
 /**
- * Nothing in the conversation may be cut off, at any window width and with any side panel open.
+ * Nothing in the conversation may be cut off, at any window width, with or without the Contact Info open.
  *
  * Regression: the messages' ScrollArea allowed horizontal scrolling, so the content grew to the longest
  * message and every outgoing bubble (right-aligned) ended up past the visible edge.
@@ -17,10 +17,8 @@ const LONG = 'HORARIO DE RETIRADA 08;30 A 11;30 PARTE DA TARDE 14:00 AS 17:30 MA
 const UNBROKEN = 'https://example.com/' + 'abcdefghij'.repeat(30)
 
 const PANELS = [
-  { name: 'no panel', info: false, notes: false },
-  { name: 'Contact Info', info: true, notes: false },
-  { name: 'Notes', info: false, notes: true },
-  { name: 'Notes and Contact Info', info: true, notes: true },
+  { name: 'no panel', info: false },
+  { name: 'Contact Info', info: true },
 ]
 
 async function overflowing(page: Page) {
@@ -116,7 +114,6 @@ test.describe('Chat responsiveness', () => {
       await expect(page.locator('[data-testid="contact-info-slot"][data-overlay="true"]')).toHaveCount(0)
       for (const panel of PANELS) {
         // The row may switch to one pane at a time; then the conversation is what the panel replaces.
-        await toggle(page, '#notes-button', panel.notes)
         if (await page.locator('.chat-background').isVisible()) await toggle(page, '#info-button', panel.info)
         await page.waitForTimeout(350)
         if (await page.locator('[data-testid="contact-info-slot"][data-overlay="true"]').count()) {
@@ -130,9 +127,9 @@ test.describe('Chat responsiveness', () => {
         if (await page.locator('.chat-background').isVisible()) {
           expect(await overflowing(page), `${width}px, ${panel.name}`).toEqual([])
         } else {
-          const box = (await page.locator('#notes-panel, [data-testid="contact-info-slot"] > div').first().boundingBox())!
+          const box = (await page.locator('[data-testid="contact-info-slot"] > div').first().boundingBox())!
           expect(box.width, `${width}px, ${panel.name}: the panel takes the pane`).toBeGreaterThan(400)
-          await page.locator('#notes-panel button, [data-testid="contact-info-slot"] button').first().click()
+          await page.locator('[data-testid="contact-info-slot"] button').first().click()
           await expect(page.locator('.chat-background')).toBeVisible()
         }
       }
@@ -144,14 +141,6 @@ test.describe('Chat responsiveness', () => {
       await open(page, width)
       const conversation = page.locator('.chat-background')
       expect(await overflowing(page), `${width}px conversation`).toEqual([])
-
-      await page.locator('#notes-button').click()
-      await expect(conversation).toBeHidden()
-      const notes = (await page.locator('#notes-panel').boundingBox())!
-      expect(notes.x + notes.width).toBeLessThanOrEqual(width + 1)
-      expect(notes.width).toBeGreaterThan(width * 0.85)
-      await page.locator('#notes-panel button').first().click()
-      await expect(conversation).toBeVisible()
 
       await page.locator('#info-button').click()
       await expect(conversation).toBeHidden()
