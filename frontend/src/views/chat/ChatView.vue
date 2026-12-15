@@ -21,6 +21,9 @@ import { compressImage } from '@/lib/imageCompression'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { Checkbox } from '@/components/ui/checkbox'
+import OpenProtocolForm from '@/components/crm/OpenProtocolForm.vue'
+import { useOccurrencesStore } from '@/stores/occurrences'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -66,6 +69,7 @@ import {
   Send,
   Paperclip,
   FileText,
+  FilePlus2,
   Smile,
   MoreVertical,
   Phone,
@@ -80,7 +84,7 @@ import {
   UserMinus,
   UserX,
   Users,
-  Play,
+  Bot,
   Reply,
   X,
   SmilePlus,
@@ -122,7 +126,7 @@ import { useSoftphoneStore } from '@/stores/softphone'
 import { useNotesStore } from '@/stores/notes'
 import { useHeaderMedia } from '@/composables/useHeaderMedia'
 import { useTypingNotifier } from '@/composables/useTypingNotifier'
-import { CreateContactDialog } from '@/components/shared'
+import { CreateContactDialog, ConfirmDialog } from '@/components/shared'
 import HeaderMediaUpload from '@/components/shared/HeaderMediaUpload.vue'
 import { Info, Lock } from 'lucide-vue-next'
 
@@ -159,6 +163,7 @@ const isAssignDialogOpen = ref(false)
 const isTransferring = ref(false)
 const isTransferTeamDialogOpen = ref(false)
 const isResuming = ref(false)
+const isReturnToBotOpen = ref(false)
 // Tracks incoming messages that arrived while the chat is open.
 // Surfaced as a "N unread messages" pill at the top of the chat panel
 // (WhatsApp-style). Click the pill to jump up to the first message of
@@ -346,6 +351,20 @@ const isConversationResolved = computed(
   () => contactsStore.currentContact?.contact_status === 'resolved'
 )
 // Concluding is part of attending: chat:write is enough (see canSetContactStatus in the backend)
+const conversationState = computed(() => {
+  const c = contactsStore.currentContact
+  const status = c?.contact_status ?? 'new'
+  const base = status === 'resolved' ? t('chat.statusResolved') : status === 'in_progress' ? t('chat.statusInProgress') : t('chat.statusNew')
+  const owner = status === 'resolved' || !c?.assigned_user_id
+    ? ''
+    : c.assigned_user_id === authStore.user?.id ? t('chat.stateWithYou') : (c.assigned_user_name || '')
+  const tone = status === 'resolved'
+    ? 'bg-white/[0.08] text-white/60 light:bg-gray-100 light:text-gray-600'
+    : status === 'in_progress'
+      ? 'bg-emerald-500/15 text-emerald-300 light:bg-emerald-50 light:text-emerald-700'
+      : 'bg-sky-500/15 text-sky-300 light:bg-sky-50 light:text-sky-700'
+  return { label: owner ? `${base} · ${owner}` : base, tone }
+})
 const canChangeStatus = computed(() => canChangeConversationStatus((r, a) => authStore.hasPermission(r, a)))
 
 async function toggleConversationStatus() {
@@ -364,6 +383,39 @@ async function toggleConversationStatus() {
   } finally {
     isChangingStatus.value = false
   }
+}
+
+// Concluding asks first, with an optional closing message to the customer (a free text message only goes out
+// while the 24h window is open). Reopening needs no question.
+const isConcludeOpen = ref(false)
+const sendClosingMessage = ref(true)
+const closingMessage = ref('')
+
+function onStatusButton() {
+  if (isConversationResolved.value) return toggleConversationStatus()
+  sendClosingMessage.value = !isServiceWindowExpired.value
+  closingMessage.value = t('chat.closingMessageDefault')
+  isConcludeOpen.value = true
+}
+
+async function confirmConclude() {
+  const contact = contactsStore.currentContact
+  if (!contact || isChangingStatus.value) return
+  const body = closingMessage.value.trim()
+  if (sendClosingMessage.value && !isServiceWindowExpired.value && body) {
+    isChangingStatus.value = true
+    try {
+      await contactsStore.sendMessage(contact.id, 'text', { body }, undefined, selectedAccount.value || undefined)
+    } catch (e) {
+      // Not concluded: the dialog stays open so the agent can retry or untick the message.
+      toast.error(sendFailureMessage(e))
+      return
+    } finally {
+      isChangingStatus.value = false
+    }
+  }
+  await toggleConversationStatus()
+  isConcludeOpen.value = false
 }
 
 // Service window state
@@ -1738,11 +1790,68 @@ function getDateLabel(dateStr: string): string {
 }
 
 // Messages and internal notes in one list, ordered by time.
+// Attendance markers (concluded / reopened), from the contact's status history.
+interface StatusEvent { id: string; from_status: string; to_status: string; actor_type: string; actor_name?: string; reason: string; occurred_at: string }
+const statusEvents = ref<StatusEvent[]>([])
+
+async function fetchStatusEvents(contactId: string) {
+  try {
+    const res = await contactsService.getStatusEvents(contactId)
+    if (contactsStore.currentContact?.id === contactId) statusEvents.value = (res.data.data || res.data).events || []
+  } catch {
+    statusEvents.value = [] // markers are a nicety: the conversation works without them
+  }
+}
+
+// Refetched when the contact changes or its status moves (from here, another agent, or automatically).
+watch(
+  () => [contactsStore.currentContact?.id, contactsStore.currentContact?.contact_status] as const,
+  ([id], prev) => {
+    if (id !== prev?.[0]) statusEvents.value = []
+    if (id) fetchStatusEvents(id)
+  },
+  { immediate: true },
+)
+
+// Protocols (occurrences) opened for this contact also mark the conversation, with a link to the protocol.
+const occurrencesStore = useOccurrencesStore()
+const canReadOccurrences = computed(() => authStore.hasPermission('occurrences', 'read'))
+const canOpenProtocol = computed(() => authStore.hasPermission('occurrences', 'write'))
+const isProtocolOpen = ref(false)
+watch(
+  () => contactsStore.currentContact?.id,
+  (id) => {
+    if (id && canReadOccurrences.value) occurrencesStore.fetchContactOccurrences(id).catch(() => {})
+  },
+  { immediate: true },
+)
+const protocolMarkers = computed(() => occurrencesStore.contactOccurrences
+  .filter((o) => o.contact_id === contactsStore.currentContact?.id)
+  .map((o) => ({
+    id: `protocol-${o.id}`,
+    created_at: o.opened_at,
+    icon: FileText,
+    text: t('chat.markerProtocolOpened', { number: o.protocol_number }),
+    to: `/crm/occurrences/${o.id}`,
+  })))
+
+const statusMarkers = computed(() => statusEvents.value.flatMap((e) => {
+  const who = e.actor_name || ''
+  let text = ''
+  if (e.to_status === 'resolved') {
+    text = who ? t('chat.markerResolvedBy', { name: who }) : t('chat.markerResolvedAuto')
+  } else if (e.from_status === 'resolved') {
+    text = e.reason === 'inbound_reopen' ? t('chat.markerReopenedByCustomer')
+      : who ? t('chat.markerReopenedBy', { name: who }) : t('chat.markerReopened')
+  }
+  return text ? [{ id: e.id, created_at: e.occurred_at, icon: e.to_status === 'resolved' ? CheckCircle2 : RotateCcw, text, to: '' }] : []
+}))
+
 const timeline = computed(() =>
-  buildTimeline(contactsStore.messages, notesStore.notes, contactsStore.hasMoreMessages))
+  buildTimeline(contactsStore.messages, notesStore.notes, contactsStore.hasMoreMessages, [...statusMarkers.value, ...protocolMarkers.value]))
 
 function timelineAt(item: TimelineItem): string {
-  return item.kind === 'message' ? item.message.created_at : item.note.created_at
+  return item.kind === 'message' ? item.message.created_at : item.kind === 'note' ? item.note.created_at : item.marker.created_at
 }
 
 function shouldShowDateSeparator(index: number): boolean {
@@ -2331,8 +2440,15 @@ async function sendMediaMessage() {
                   {{ $t('chat.marketingOptOut', 'Marketing Opt-out') }}
                 </Badge>
               </div>
-              <p class="truncate text-[11px] text-white/50 light:text-gray-500">
-                {{ contactsStore.currentContact.phone_number }}
+              <p class="flex min-w-0 items-center gap-1.5 text-[11px] text-white/50 light:text-gray-500">
+                <!-- Where the attendance stands, in words: new agents could not tell it from the icons -->
+                <span
+                  data-testid="conversation-state"
+                  class="shrink-0 rounded-full px-1.5 py-px font-medium"
+                  :class="conversationState.tone"
+                  :aria-label="$t('chat.conversationStatus', { status: conversationState.label })"
+                >{{ conversationState.label }}</span>
+                <span class="truncate">{{ contactsStore.currentContact.phone_number }}</span>
               </p>
             </div>
           </div>
@@ -2351,22 +2467,6 @@ async function sendMediaMessage() {
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{{ $t('phone.callByPhone') }}</TooltipContent>
-            </Tooltip>
-            <Tooltip v-if="canAssignContacts">
-              <TooltipTrigger as-child>
-                <Button variant="ghost" size="icon" class="h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100" :aria-label="$t('chat.assignToAgent')" @click="isAssignDialogOpen = true">
-                  <UserPlus class="h-4 w-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{{ $t('chat.assignToAgent') }}</TooltipContent>
-            </Tooltip>
-            <Tooltip v-if="activeTransferId">
-              <TooltipTrigger as-child>
-                <Button variant="ghost" size="icon" class="h-8 w-8 text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100" :disabled="isResuming" :aria-label="$t('chat.resumeChatbot')" @click="resumeChatbot">
-                  <Play class="h-4 w-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{{ $t('chat.resumeChatbot') }}</TooltipContent>
             </Tooltip>
             <!-- Custom Action Buttons -->
             <Tooltip v-for="action in customActions" :key="action.id">
@@ -2410,18 +2510,19 @@ async function sendMediaMessage() {
               v-if="canChangeStatus"
               variant="ghost"
               size="sm"
-              class="h-8 gap-1.5 px-2 text-xs font-medium"
+              class="h-8 gap-1.5 px-2.5 text-xs font-medium"
               :class="isConversationResolved
                 ? 'text-white/60 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100'
-                : 'text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 light:text-emerald-600 light:hover:bg-emerald-50'"
+                : 'bg-emerald-600 text-white hover:bg-emerald-500 hover:text-white light:bg-emerald-600 light:text-white light:hover:bg-emerald-700'"
               :disabled="isChangingStatus"
               :aria-label="isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation')"
               :title="isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation')"
-              @click="toggleConversationStatus"
+              @click="onStatusButton"
             >
               <component :is="isConversationResolved ? RotateCcw : CheckCircle2" class="h-4 w-4" />
-              <!-- Label hidden when the header itself is narrow (phone, or side panels open): it cannot carry it plus the other actions. The accessible name stays. -->
+              <!-- Always a word: the full one when the header is wide, the short one when it is narrow (phone, or side panels open). -->
               <span class="chat-header-label">{{ isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation') }}</span>
+              <span class="chat-header-label-short">{{ isConversationResolved ? $t('chat.reopenShort') : $t('chat.resolveShort') }}</span>
             </Button>
             <!-- Internal notes: a list to read them all here; the notes themselves are in the timeline -->
             <NotesListPopover :contact-id="contactsStore.currentContact.id" @jump="jumpToNote">
@@ -2466,29 +2567,47 @@ async function sendMediaMessage() {
                   <MoreVertical class="h-4 w-4" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuLabel>{{ $t('chat.contactOptions') }}</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem v-if="canAssignContacts" @click="isAssignDialogOpen = true">
-                  <UserPlus class="mr-2 h-4 w-4" />
-                  <span>{{ $t('chat.assignToAgent') }}</span>
+              <DropdownMenuContent align="end" class="w-72">
+                <DropdownMenuLabel class="text-xs font-normal text-muted-foreground">{{ $t('chat.menuOwnerGroup') }}</DropdownMenuLabel>
+                <DropdownMenuItem v-if="canAssignContacts" class="items-start" @click="isAssignDialogOpen = true">
+                  <UserPlus class="mr-2 mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <div>{{ $t('chat.assignToAgent') }}</div>
+                    <div class="text-xs text-muted-foreground">{{ $t('chat.assignToAgentHint') }}</div>
+                  </div>
                 </DropdownMenuItem>
-                <DropdownMenuItem @click="openTransferAgentDialog" :disabled="isTransferring">
-                  <UserX class="mr-2 h-4 w-4" />
-                  <span>{{ $t('chat.transferToAgent') }}</span>
+                <DropdownMenuItem class="items-start" :disabled="isTransferring" @click="openTransferAgentDialog">
+                  <UserX class="mr-2 mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <div>{{ $t('chat.transferToAgent') }}</div>
+                    <div class="text-xs text-muted-foreground">{{ $t('chat.transferToAgentHint') }}</div>
+                  </div>
                 </DropdownMenuItem>
-                <DropdownMenuItem @click="openTransferTeamDialog" :disabled="isTransferring">
-                  <Users class="mr-2 h-4 w-4" />
-                  <span>{{ $t('chat.transferToTeam') }}</span>
+                <DropdownMenuItem class="items-start" :disabled="isTransferring" @click="openTransferTeamDialog">
+                  <Users class="mr-2 mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <div>{{ $t('chat.transferToTeam') }}</div>
+                    <div class="text-xs text-muted-foreground">{{ $t('chat.transferToTeamHint') }}</div>
+                  </div>
                 </DropdownMenuItem>
-                <DropdownMenuItem v-if="activeTransferId" @click="resumeChatbot" :disabled="isResuming">
-                  <Play class="mr-2 h-4 w-4" />
-                  <span>{{ $t('chat.resumeChatbot') }}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem @click="isInfoPanelOpen = !isInfoPanelOpen">
-                  <Info class="mr-2 h-4 w-4" />
-                  <span>{{ isInfoPanelOpen ? $t('chat.hideContactDetails') : $t('chat.viewContactDetails') }}</span>
-                </DropdownMenuItem>
+                <!-- Ends the attendance and releases the contact: last, apart, in red, and only after a confirmation.
+                     It used to be a one-click ▶ in the header that new agents took for "start". -->
+                <template v-if="activeTransferId">
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel class="text-xs font-normal text-muted-foreground">{{ $t('chat.menuEndGroup') }}</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    data-testid="return-to-bot"
+                    class="items-start text-destructive focus:text-destructive"
+                    :disabled="isResuming"
+                    @click="isReturnToBotOpen = true"
+                  >
+                    <Bot class="mr-2 mt-0.5 h-4 w-4 shrink-0" />
+                    <div>
+                      <div>{{ $t('chat.returnToBot') }}</div>
+                      <div class="text-xs opacity-80">{{ $t('chat.returnToBotHint') }}</div>
+                    </div>
+                  </DropdownMenuItem>
+                </template>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -2543,7 +2662,7 @@ async function sendMediaMessage() {
               <!-- Messages and internal notes, in one timeline ordered by time (see buildTimeline) -->
               <template
                 v-for="(item, ti) in timeline"
-                :key="item.kind === 'message' ? item.message.id : `note-${item.note.id}`"
+                :key="item.kind === 'message' ? item.message.id : item.kind === 'note' ? `note-${item.note.id}` : `status-${item.marker.id}`"
               >
                 <!-- Date separator -->
                 <div
@@ -2557,6 +2676,19 @@ async function sendMediaMessage() {
                 </div>
 
                 <NoteBubble v-if="item.kind === 'note'" :note="item.note" :contact-id="contactsStore.currentContact!.id" />
+
+                <!-- Marker, like the date separator: "concluded by X · 14:32", "reopened", "protocol N opened" (a link) -->
+                <div v-else-if="item.kind === 'status'" class="flex items-center justify-center my-3" data-testid="status-marker">
+                  <component
+                    :is="item.marker.to ? 'RouterLink' : 'div'"
+                    :to="item.marker.to || undefined"
+                    class="flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-medium border-white/10 bg-white/[0.04] text-white/60 light:border-gray-200 light:bg-white light:text-gray-600"
+                    :class="item.marker.to && 'hover:text-white hover:underline light:hover:text-gray-900'"
+                  >
+                    <component :is="item.marker.icon" class="h-3.5 w-3.5" aria-hidden="true" />
+                    {{ item.marker.text }} · {{ formatMessageTime(item.marker.created_at) }}
+                  </component>
+                </div>
 
                 <!-- One-item loop: names the message and its index for the (long) bubble markup below -->
                 <template v-else v-for="{ message, index } in [item]" :key="message.id">
@@ -3000,6 +3132,17 @@ async function sendMediaMessage() {
               <Lock class="h-3 w-3" aria-hidden="true" />
               {{ $t('chat.composerNote') }}
             </button>
+            <!-- Not a mode: opens the protocol form for this contact, the composer stays as it is -->
+            <button
+              v-if="canOpenProtocol"
+              type="button"
+              data-testid="composer-open-protocol"
+              class="flex items-center gap-1 rounded-md px-3 py-1 transition-colors text-white/50 light:text-gray-500 hover:text-white light:hover:text-gray-900"
+              @click="isProtocolOpen = true"
+            >
+              <FilePlus2 class="h-3 w-3" aria-hidden="true" />
+              {{ $t('chat.composerProtocol') }}
+            </button>
           </div>
           <form
             @submit.prevent="sendMessage"
@@ -3246,6 +3389,60 @@ async function sendMediaMessage() {
     </Dialog>
 
     <!-- Assign Contact Dialog -->
+    <Dialog v-model:open="isProtocolOpen">
+      <DialogContent class="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{{ $t('occurrences.openProtocolTitle') }}</DialogTitle>
+          <DialogDescription>{{ $t('occurrences.openProtocolDesc') }}</DialogDescription>
+        </DialogHeader>
+        <!-- Stays open after saving: the form continues into its review-and-send step -->
+        <OpenProtocolForm
+          v-if="isProtocolOpen && contactsStore.currentContact"
+          class="max-w-none border-0 shadow-none"
+          :contact-id="contactsStore.currentContact.id"
+          :contact-phone="contactsStore.currentContact.phone_number"
+          :contact-name="contactsStore.currentContact.profile_name || contactsStore.currentContact.name"
+          :source-transfer-id="activeTransferId || undefined"
+          closable
+          @cancel="isProtocolOpen = false"
+        />
+      </DialogContent>
+    </Dialog>
+
+    <Dialog v-model:open="isConcludeOpen">
+      <DialogContent class="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{{ $t('chat.concludeTitle') }}</DialogTitle>
+          <DialogDescription>{{ $t('chat.concludeDesc') }}</DialogDescription>
+        </DialogHeader>
+        <div class="space-y-2 py-2">
+          <label class="flex items-center gap-2 text-sm" :class="isServiceWindowExpired && 'opacity-60'">
+            <Checkbox
+              data-testid="conclude-send-message"
+              :checked="sendClosingMessage"
+              :disabled="isServiceWindowExpired"
+              @update:checked="(v) => (sendClosingMessage = v === true)"
+            />
+            {{ $t('chat.concludeSendMessage') }}
+          </label>
+          <p v-if="isServiceWindowExpired" class="text-xs text-muted-foreground">{{ $t('chat.concludeWindowClosed') }}</p>
+          <Textarea
+            v-else-if="sendClosingMessage"
+            v-model="closingMessage"
+            data-testid="conclude-message"
+            :rows="3"
+            class="text-sm"
+          />
+        </div>
+        <div class="flex justify-end gap-2">
+          <Button variant="outline" :disabled="isChangingStatus" @click="isConcludeOpen = false">{{ $t('common.cancel') }}</Button>
+          <Button class="bg-emerald-600 text-white hover:bg-emerald-500" :disabled="isChangingStatus" data-testid="conclude-confirm" @click="confirmConclude">
+            {{ sendClosingMessage && !isServiceWindowExpired ? $t('chat.concludeAndSend') : $t('chat.resolveConversation') }}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+
     <Dialog v-model:open="isAssignDialogOpen" @update:open="(open) => !open && resetAgentPickerFilters()">
       <DialogContent class="max-w-md max-h-[85vh] flex flex-col">
         <DialogHeader class="shrink-0">
@@ -3466,6 +3663,16 @@ async function sendMediaMessage() {
 
     <!-- Add Contact Dialog -->
     <CreateContactDialog v-model:open="isAddContactOpen" @created="onContactCreated" />
+    <ConfirmDialog
+      v-model:open="isReturnToBotOpen"
+      :title="$t('chat.returnToBotTitle')"
+      :description="$t('chat.returnToBotDesc')"
+      :confirm-label="$t('chat.returnToBot')"
+      :cancel-label="$t('common.cancel')"
+      variant="destructive"
+      :is-submitting="isResuming"
+      @confirm="resumeChatbot().finally(() => (isReturnToBotOpen = false))"
+    />
 
     <!-- In-app media viewer (lightbox) -->
     <MediaViewerDialog

@@ -304,8 +304,10 @@
    side panels can leave a narrow header in a wide window. */
 .chat-header { container-type: inline-size; }
 .chat-header-label { display: none; }
+.chat-header-label-short { display: inline; }
 @container (min-width: 600px) {
   .chat-header-label { display: inline; }
+  .chat-header-label-short { display: none; }
 }
 
 /* Incoming bubble - glass effect */

@@ -1,6 +1,7 @@
 package handlers_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -185,4 +186,61 @@ func TestContactStatusEvents_FailureIsFailOpen(t *testing.T) {
 	assert.Equal(t, models.ContactStatusInProgress, stored.ContactStatus, "the status change was committed")
 	assert.Equal(t, "written-after", stored.ProfileName, "later writes of the same transaction were committed")
 	assert.Empty(t, statusEvents(t, app, contact.ID))
+}
+
+func TestApp_ListContactStatusEvents(t *testing.T) {
+	app := usageApp(t)
+	org := testutil.CreateTestOrganization(t, app.DB)
+	role := chatRWRole(t, app.DB, org.ID)
+	user := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&role.ID))
+	contact := testutil.CreateTestContact(t, app.DB, org.ID)
+	ownContact(t, app, contact, user)
+
+	// Resolve, then reopen: two events, oldest first, with the agent's name.
+	for _, st := range []string{"resolved", "in_progress"} {
+		req := testutil.NewJSONRequest(t, map[string]any{"contact_status": st})
+		testutil.SetAuthContext(req, org.ID, user.ID)
+		testutil.SetPathParam(req, "id", contact.ID.String())
+		require.NoError(t, app.UpdateContactStatus(req))
+		require.Equal(t, fasthttp.StatusOK, testutil.GetResponseStatusCode(req), string(testutil.GetResponseBody(req)))
+		if st == "resolved" {
+			ownContact(t, app, contact, user) // resolving releases the contact; take it back to keep access
+		}
+	}
+
+	list := func(orgID, userID uuid.UUID) (int, []handlers.ContactStatusEventResponse) {
+		req := testutil.NewGETRequest(t)
+		testutil.SetAuthContext(req, orgID, userID)
+		testutil.SetPathParam(req, "id", contact.ID.String())
+		require.NoError(t, app.ListContactStatusEvents(req))
+		var resp struct {
+			Data struct {
+				Events []handlers.ContactStatusEventResponse `json:"events"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(testutil.GetResponseBody(req), &resp)
+		return testutil.GetResponseStatusCode(req), resp.Data.Events
+	}
+
+	code, evs := list(org.ID, user.ID)
+	require.Equal(t, fasthttp.StatusOK, code)
+	require.Len(t, evs, 2)
+	assert.Equal(t, "resolved", evs[0].ToStatus)
+	assert.Equal(t, "in_progress", evs[1].ToStatus)
+	assert.Equal(t, user.FullName, evs[0].ActorName)
+	assert.False(t, evs[0].OccurredAt.After(evs[1].OccurredAt))
+
+	// Another organization sees nothing of it.
+	other := testutil.CreateTestOrganization(t, app.DB)
+	otherRole := chatRWRole(t, app.DB, other.ID)
+	outsider := testutil.CreateTestUser(t, app.DB, other.ID, testutil.WithRoleID(&otherRole.ID))
+	code, evs = list(other.ID, outsider.ID)
+	assert.NotEqual(t, fasthttp.StatusOK, code)
+	assert.Empty(t, evs)
+
+	// Without chat:read, no access.
+	noChat := testutil.CreateTestRoleExact(t, app.DB, org.ID, "no-chat", false, false, nil)
+	stranger := testutil.CreateTestUser(t, app.DB, org.ID, testutil.WithRoleID(&noChat.ID))
+	code, _ = list(org.ID, stranger.ID)
+	assert.Equal(t, fasthttp.StatusForbidden, code)
 }

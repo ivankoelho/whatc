@@ -83,6 +83,8 @@ test.describe('Contact Status', () => {
     const resolveButton = page.getByRole('button', { name: /Concluir atendimento|Resolve conversation/ })
     await expect(resolveButton).toBeVisible({ timeout: 5000 })
     await resolveButton.click()
+    // Concluding asks first (see chat-conclude.spec for the closing message)
+    await page.getByRole('dialog').getByTestId('conclude-confirm').click()
 
     // The button flips to the reopen action once the change lands
     const reopenButton = page.getByRole('button', { name: /Reabrir atendimento|Reopen conversation/ })

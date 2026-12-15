@@ -160,7 +160,7 @@ export class OccurrencesPage extends BasePage {
    * before the dialog-based rewrite. */
   async createOccurrence(title: string) {
     await this.openPanel()
-    await this.panel.getByRole('button', { name: 'New occurrence' }).click()
+    await this.panel.getByRole('button', { name: 'New protocol' }).click()
     const dialog = this.page.getByRole('dialog')
     await dialog.getByPlaceholder('E.g.: Oak Laminate Flooring').fill(title)
     await dialog.getByPlaceholder('Describe what the customer reported...').fill('Automated e2e test note.')

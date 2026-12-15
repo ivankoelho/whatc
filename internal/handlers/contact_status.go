@@ -381,3 +381,65 @@ func (a *App) recordContactStatusEvent(db *gorm.DB, contact *models.Contact, fro
 		a.Log.Error("Failed to record contact status event", "error", err, "contact_id", contact.ID)
 	}
 }
+
+// ContactStatusEventResponse is one status change of a conversation, for the markers in the chat timeline.
+type ContactStatusEventResponse struct {
+	ID         uuid.UUID `json:"id"`
+	FromStatus string    `json:"from_status"`
+	ToStatus   string    `json:"to_status"`
+	ActorType  string    `json:"actor_type"`
+	ActorName  string    `json:"actor_name,omitempty"`
+	Reason     string    `json:"reason"`
+	OccurredAt time.Time `json:"occurred_at"`
+}
+
+// statusEventsLimit bounds the history read for the chat timeline: markers only show between loaded
+// messages, so the most recent changes are what matters.
+// ponytail: fixed window, add a "before" cursor if a conversation ever needs older markers.
+const statusEventsLimit = 200
+
+// ListContactStatusEvents returns a conversation's most recent status changes, oldest first.
+// Same access as reading its notes: chat:read and a conversation the caller can see.
+func (a *App) ListContactStatusEvents(r *fastglue.Request) error {
+	orgID, userID, err := a.requireAuth(r, models.ResourceChat, models.ActionRead)
+	if err != nil {
+		return nil
+	}
+	contactID, err := parsePathUUID(r, "id", "contact")
+	if err != nil {
+		return nil
+	}
+	contact, err := findByIDAndOrg[models.Contact](a.DB, r, contactID, orgID, "Contact")
+	if err != nil {
+		return nil
+	}
+	if !a.canViewConversation(userID, orgID, contact) {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "You do not have access to this conversation", nil, "")
+	}
+
+	var rows []struct {
+		models.ContactStatusEvent
+		ActorName *string
+	}
+	if err := a.DB.Table("contact_status_events AS e").
+		Select("e.*, u.full_name AS actor_name").
+		Joins("LEFT JOIN users u ON u.id = e.actor_user_id").
+		Where("e.organization_id = ? AND e.contact_id = ?", orgID, contactID).
+		Order("e.occurred_at DESC").Limit(statusEventsLimit).
+		Scan(&rows).Error; err != nil {
+		a.Log.Error("Failed to list contact status events", "error", err, "contact_id", contactID)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list status events", nil, "")
+	}
+	events := make([]ContactStatusEventResponse, len(rows))
+	for i, row := range rows {
+		ev := ContactStatusEventResponse{
+			ID: row.ID, FromStatus: row.FromStatus, ToStatus: row.ToStatus,
+			ActorType: row.ActorType, Reason: row.Reason, OccurredAt: row.OccurredAt,
+		}
+		if row.ActorName != nil {
+			ev.ActorName = *row.ActorName
+		}
+		events[len(rows)-1-i] = ev // oldest first
+	}
+	return r.SendEnvelope(map[string]any{"events": events})
+}
