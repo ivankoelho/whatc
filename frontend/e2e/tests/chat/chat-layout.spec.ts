@@ -26,13 +26,13 @@ const DB_URL = process.env.TEST_DATABASE_URL || 'postgres://whatomate:whatomate@
 // that constant has to grow with it.
 const CHAT_MIN_WIDTH = 480
 
-// Which controls the chat header shows depends on the contact and the user: "assign" needs contacts:write,
-// "resume chatbot" needs an active agent transfer, "resolve" needs the status permission, and call buttons and
+// Which controls the chat header shows depends on the contact and the user:
+// "return to bot" (in the options menu) needs an active agent transfer, "resolve" needs the status permission, and call buttons and
 // custom actions come from the organisation. The geometry rules only mean something at the header's widest, so
 // this spec never trusts "the first contact in the database": it seeds its own contact with an active transfer
 // and asserts the exact inventory below before measuring anything.
 const EXPECTED_HEADER_KINDS = { pin: 1, resolve: 1, notes: 1, info: 1, menu: 1 }
-const MIN_HEADER_CONTROLS = 7 // pin, resolve, notes, info, menu + assign + resume chatbot
+const MIN_HEADER_CONTROLS = 5 // pin, resolve, notes, info, menu
 
 type ControlKind = 'pin' | 'resolve' | 'notes' | 'info' | 'menu' | 'icon'
 
@@ -106,8 +106,8 @@ const intersects = (a: Rect, b: Rect) => a.x < b.right - 0.5 && a.right > b.x + 
 
 /**
  * The header must be at its widest, otherwise the geometry rules below prove less than they claim: all of pin,
- * resolve, notes, info and the options menu exactly once, plus the two icon actions that need an assignable
- * contact with an active transfer (assign and resume chatbot) - at least MIN_HEADER_CONTROLS controls in all.
+ * resolve, notes, info and the options menu exactly once - at least MIN_HEADER_CONTROLS controls in all. Assigning
+ * and "return to bot" are in the options menu, not the header.
  * A header that silently lost a control would make every layout assertion easier to pass.
  */
 function expectWidestHeader(s: Snapshot, where: string) {
@@ -116,7 +116,6 @@ function expectWidestHeader(s: Snapshot, where: string) {
   for (const [k, n] of Object.entries(EXPECTED_HEADER_KINDS)) {
     expect(count(k as ControlKind), `${where}: header must have exactly ${n} "${k}" control (found: ${kinds.join(', ')})`).toBe(n)
   }
-  expect(count('icon'), `${where}: header must have the assign and resume-chatbot icon actions (found: ${kinds.join(', ')})`).toBeGreaterThanOrEqual(2)
   expect(s.headerControls.length, `${where}: header controls`).toBeGreaterThanOrEqual(MIN_HEADER_CONTROLS)
 }
 
@@ -150,7 +149,7 @@ test.describe('Chat layout - columns, geometry and hit-testing', () => {
   let contactId: string
 
   // A contact made for this spec (E2E- prefixed, so the next run's global cleanup removes it) with an active
-  // agent transfer: that is what makes the header show "assign" and "resume chatbot". The transfer is ASSIGNED
+  // agent transfer: that is what puts "return to bot" in the options menu. The transfer is ASSIGNED
   // to the test admin on purpose: an unassigned one is a row of the queue tab, and other specs
   // (agent-transfers "Queue Tab") count the queue's "General" rows, so a leftover queue row breaks them. It is
   // also deleted when this spec is done.
@@ -219,6 +218,28 @@ test.describe('Chat layout - columns, geometry and hit-testing', () => {
       expectSoundDesktopLayout(await snapshot(page), st, `1280px ${st.name}`)
     })
   }
+
+  test('"return to bot" is not a header button: it lives in the options menu and asks before releasing the contact', async ({ page }) => {
+    await open(page, 1280)
+    // The old one-click ▶ in the header is gone.
+    await expect(page.getByRole('button', { name: /Resume Chatbot/i })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Contact options' }).click()
+    await page.getByTestId('return-to-bot').click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toContainText(/leaves your list/i)
+    // Cancelling changes nothing: the transfer stays active and the contact stays open.
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page).toHaveURL(new RegExp(`/chat/${contactId}$`))
+    const db = new Client({ connectionString: DB_URL })
+    await db.connect()
+    try {
+      const res = await db.query(`SELECT status FROM agent_transfers WHERE contact_id = $1`, [contactId])
+      expect(res.rows.map((r) => r.status)).toEqual(['active'])
+    } finally {
+      await db.end()
+    }
+  })
 
   test('adapting the layout never closes the Contact Info', async ({ page }) => {
     await open(page, 1600)
