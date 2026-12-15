@@ -12,7 +12,7 @@ import { useUsersStore } from '@/stores/users'
 import { useTransfersStore } from '@/stores/transfers'
 import { useTeamsStore } from '@/stores/teams'
 import { wsService } from '@/services/websocket'
-import { contactsService, chatbotService, messagesService, customActionsService, accountsService, cannedResponsesService, getRequestHeaders, type CustomAction, type ActionResult, type CannedResponse } from '@/services/api'
+import { contactsService, chatbotService, messagesService, customActionsService, accountsService, cannedResponsesService, getRequestHeaders, type CustomAction, type ActionResult, type CannedResponse, type ConversationNote } from '@/services/api'
 import { useTagsStore } from '@/stores/tags'
 import { TagBadge } from '@/components/ui/tag-badge'
 import { getTagColorClass } from '@/lib/constants'
@@ -114,8 +114,8 @@ import PreviewButtonGroup from '@/components/chatbot/flow-preview/PreviewButtonG
 import TemplatePicker from '@/components/chat/TemplatePicker.vue'
 import MediaViewerDialog from '@/components/chat/MediaViewerDialog.vue'
 import ContactInfoPanel from '@/components/chat/ContactInfoPanel.vue'
-import ConversationNotes from '@/components/chat/ConversationNotes.vue'
 import NoteBubble from '@/components/chat/NoteBubble.vue'
+import NotesListPopover from '@/components/chat/NotesListPopover.vue'
 import { buildTimeline, type TimelineItem } from '@/lib/chat-timeline'
 import CallButton from '@/components/calling/CallButton.vue'
 import { useSoftphoneStore } from '@/stores/softphone'
@@ -184,7 +184,6 @@ const isPhoneViewport = useIsMobile()
 // column, so it must be an explicit tap, never an automatic side effect of
 // switching contacts.
 const isInfoPanelOpen = ref(!isPhoneViewport.value)
-const isNotesPanelOpen = ref(false)
 const contactSessionData = ref<any>(null)
 
 // Resizable contacts column — drag the right edge; width persists across
@@ -195,29 +194,27 @@ const CONTACTS_MAX_WIDTH = 560
 const contactsWidth = ref(320)
 const isResizingContacts = ref(false)
 
-// Four areas share the row on desktop: status rail, conversation list, chat and the side panels (Contact Info
-// and the optional Notes). The conversation is what must stay readable, so the others yield, in this order:
+// Four areas share the row on desktop: status rail, conversation list, chat and the Contact Info. The
+// conversation is what must stay readable, so the others yield, in this order:
 //   1. the Contact Info shrinks to its minimum, then the list to its own (flex-shrink weights in the template);
 //   2. if the row still does not fit, the Contact Info leaves it and covers the conversation, under the chat
 //      header (infoAsOverlay). It covers it whole: a partial sheet would hide the right-aligned outgoing
-//      messages. It is never opened that way without a tap. Notes is never closed by the adaptation;
-//   3. if not even list + chat (+ Notes) fit, the view shows one pane at a time (isMobile).
+//      messages. It is never opened that way without a tap;
+//   3. if not even list + chat fit, the view shows one pane at a time (isMobile).
+// Internal notes are part of the conversation itself (timeline + header list), not a column.
 // CHAT_MIN_WIDTH: the chat header needs 377px for its actions (avatar, seven action buttons and its
 // padding, measured by e2e/tests/chat/chat-layout.spec.ts) plus about 100px so the contact name stays readable.
 // Without the Contact Info in the row it may go down to CHAT_COMPACT_WIDTH before the view gives up the list.
 const CHAT_MIN_WIDTH = 480
 const CHAT_COMPACT_WIDTH = 400
 const STATUS_RAIL_WIDTH = 92 // .page-rail
-const NOTES_WIDTH = 320 // ConversationNotes' w-80
 const INFO_MIN_WIDTH = 280 // ContactInfoPanel's MIN_WIDTH
 const layoutRoot = ref<HTMLElement | null>(null)
 const chatColumn = ref<HTMLElement | null>(null)
 const { width: rowWidth } = useElementSize(layoutRoot)
 
 // Room left for the chat with every other column in the row at its minimum.
-const roomForChat = computed(() =>
-  rowWidth.value - STATUS_RAIL_WIDTH - CONTACTS_MIN_WIDTH
-    - (isNotesPanelOpen.value && contactsStore.currentContact ? NOTES_WIDTH : 0))
+const roomForChat = computed(() => rowWidth.value - STATUS_RAIL_WIDTH - CONTACTS_MIN_WIDTH)
 // rowWidth is 0 until the first measurement: assume it fits rather than flash the one-pane layout.
 const isRowTooNarrow = computed(() => rowWidth.value > 0 && roomForChat.value < CHAT_COMPACT_WIDTH)
 const isMobile = computed(() => isPhoneViewport.value || isRowTooNarrow.value)
@@ -225,14 +222,13 @@ const infoFitsRow = computed(() => rowWidth.value === 0 || roomForChat.value - I
 const infoAsOverlay = computed(() => !isMobile.value && isInfoPanelOpen.value && !infoFitsRow.value)
 const chatMinWidth = computed(() => Math.min(CHAT_MIN_WIDTH, Math.max(CHAT_COMPACT_WIDTH, roomForChat.value)))
 
-// One pane at a time: Contact Info and Notes replace the conversation, so they only open by an explicit tap.
+// One pane at a time: the Contact Info replaces the conversation, so it only opens by an explicit tap.
 // Entering this mode (rotation, resize) or switching contact always lands on the conversation.
 watch(isMobile, (mobile) => {
   if (mobile) isInfoPanelOpen.value = false
 }, { immediate: true })
 watch(() => contactsStore.currentContact?.id, () => {
   composerMode.value = 'message'
-  if (isMobile.value) isNotesPanelOpen.value = false
   if (isMobile.value || !infoFitsRow.value) isInfoPanelOpen.value = false
 })
 
@@ -1134,14 +1130,35 @@ function getReplyPreviewContent(message: Message): string {
   return '[Message]'
 }
 
+function highlightElement(el: HTMLElement) {
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  el.classList.add('highlight-message')
+  setTimeout(() => el.classList.remove('highlight-message'), 2000)
+}
+
 function scrollToMessage(messageId: string | undefined) {
   if (!messageId) return
   const messageEl = document.getElementById(`message-${messageId}`)
-  if (messageEl) {
-    messageEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    messageEl.classList.add('highlight-message')
-    setTimeout(() => messageEl.classList.remove('highlight-message'), 2000)
+  if (messageEl) highlightElement(messageEl)
+}
+
+// From the notes list: load older messages until the note's moment is in the conversation, then go to it.
+async function jumpToNote(note: ConversationNote) {
+  const contactId = contactsStore.currentContact?.id
+  if (!contactId) return
+  const noteAt = new Date(note.created_at).getTime()
+  while (
+    contactsStore.hasMoreMessages &&
+    contactsStore.currentContact?.id === contactId &&
+    (!contactsStore.messages.length || new Date(contactsStore.messages[0].created_at).getTime() > noteAt)
+  ) {
+    const before = contactsStore.messages.length
+    await contactsStore.fetchOlderMessages(contactId, selectedAccount.value || undefined)
+    if (contactsStore.messages.length === before) break // nothing more came: stop rather than loop
   }
+  await nextTick()
+  const el = document.getElementById(`note-${note.id}`)
+  if (el) highlightElement(el)
 }
 
 function extractCannedTokens(content: string): string[] {
@@ -2259,12 +2276,12 @@ async function sendMediaMessage() {
 
     <!-- Chat Area — on mobile, only rendered once a contact is picked (the
          Contacts List above takes the full screen otherwise), and hidden in
-         turn once isInfoPanelOpen / isNotesPanelOpen hands the screen to that panel. -->
+         turn once isInfoPanelOpen hands the screen to ContactInfoPanel. -->
     <div
       v-if="!isMobile || contactsStore.currentContact"
       ref="chatColumn"
       class="relative min-w-0 flex-1 flex flex-col bg-[#0f0f10] light:bg-gray-50"
-      :class="isMobile && contactsStore.currentContact && (isInfoPanelOpen || isNotesPanelOpen) && 'hidden'"
+      :class="isMobile && contactsStore.currentContact && isInfoPanelOpen && 'hidden'"
       :style="!isMobile && { minWidth: chatMinWidth + 'px' }"
     >
       <!-- No Contact Selected -->
@@ -2406,30 +2423,26 @@ async function sendMediaMessage() {
               <!-- Label hidden when the header itself is narrow (phone, or side panels open): it cannot carry it plus the other actions. The accessible name stays. -->
               <span class="chat-header-label">{{ isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation') }}</span>
             </Button>
-            <Tooltip>
-              <TooltipTrigger as-child>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  id="notes-button"
-                  class="h-8 w-8 relative text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100"
-                  :class="isNotesPanelOpen && 'bg-amber-500/10 text-amber-400 light:bg-amber-50 light:text-amber-600'"
-                  :aria-label="$t('chat.internalNotes')"
-                  :aria-pressed="isNotesPanelOpen"
-                  @click="isNotesPanelOpen = !isNotesPanelOpen"
+            <!-- Internal notes: a list to read them all here; the notes themselves are in the timeline -->
+            <NotesListPopover :contact-id="contactsStore.currentContact.id" @jump="jumpToNote">
+              <Button
+                variant="ghost"
+                size="icon"
+                id="notes-button"
+                class="h-8 w-8 relative text-white/50 hover:text-white hover:bg-white/[0.08] light:text-gray-500 light:hover:text-gray-900 light:hover:bg-gray-100 data-[state=open]:bg-amber-500/10 data-[state=open]:text-amber-400 light:data-[state=open]:bg-amber-50 light:data-[state=open]:text-amber-600"
+                :aria-label="$t('chat.internalNotes')"
+                :title="$t('chat.internalNotes')"
+              >
+                <StickyNote class="h-4 w-4" aria-hidden="true" />
+                <span
+                  v-if="notesStore.notes.length > 0"
+                  id="notes-badge"
+                  class="absolute -top-0.5 -right-0.5 h-4 min-w-[16px] rounded-full bg-amber-500 text-[10px] text-white flex items-center justify-center px-1"
                 >
-                  <StickyNote class="h-4 w-4" aria-hidden="true" />
-                  <span
-                    v-if="notesStore.notes.length > 0 && !isNotesPanelOpen"
-                    id="notes-badge"
-                    class="absolute -top-0.5 -right-0.5 h-4 min-w-[16px] rounded-full bg-amber-500 text-[10px] text-white flex items-center justify-center px-1"
-                  >
-                    {{ notesStore.notes.length }}
-                  </span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{{ $t('chat.internalNotes') }}</TooltipContent>
-            </Tooltip>
+                  {{ notesStore.notes.length }}
+                </span>
+              </Button>
+            </NotesListPopover>
             <Tooltip>
               <TooltipTrigger as-child>
                 <Button
@@ -3078,14 +3091,6 @@ async function sendMediaMessage() {
         </div>
       </template>
     </div>
-
-    <!-- Notes Side Panel -->
-    <ConversationNotes
-      v-if="contactsStore.currentContact && isNotesPanelOpen"
-      :full-width="isMobile"
-      :contact-id="contactsStore.currentContact.id"
-      @close="isNotesPanelOpen = false"
-    />
 
     <!-- Contact Info Panel — Oportunidades/Ocorrências render as sections of
          this same column (spec item 4), not separate side panels. -->
