@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatTime as formatDtTime, formatDate as formatDtDate } from '@/lib/utils'
 import { ref, watch, onMounted, onUnmounted, nextTick, computed, defineAsyncComponent } from 'vue'
-import { useResizeObserver } from '@vueuse/core'
+import { useElementSize } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useMediaScan } from '@/composables/useMediaScan'
@@ -164,14 +164,17 @@ const SCROLL_BOTTOM_THRESHOLD = 80
 // panelWidth) are inline `style`s a `md:` class can't override, so this
 // drives which pane is visible via v-if/class instead of pure CSS.
 // Declared before isInfoPanelOpen below, which needs its initial value.
-const isMobile = useIsMobile()
+//
+// The same one-pane mode also covers a wider window whose row cannot hold the list and a usable chat
+// (tablet in portrait, expanded sidebar): see isMobile, below the column widths it depends on.
+const isPhoneViewport = useIsMobile()
 
 // Desktop: default open, and auto-reopens per contact when that contact has
 // configured panel sections (line ~800). Mobile: default closed — opening
 // it there means fully replacing the conversation pane, not a bonus 3rd
 // column, so it must be an explicit tap, never an automatic side effect of
 // switching contacts.
-const isInfoPanelOpen = ref(!isMobile.value)
+const isInfoPanelOpen = ref(!isPhoneViewport.value)
 const isNotesPanelOpen = ref(false)
 const contactSessionData = ref<any>(null)
 
@@ -183,44 +186,45 @@ const CONTACTS_MAX_WIDTH = 560
 const contactsWidth = ref(320)
 const isResizingContacts = ref(false)
 
-// Three areas compete for the width on desktop: the conversation list, the chat and the Contact Info
-// (plus the optional Notes panel). The Contact Info is complementary, so it is the one that yields:
-//   1. the chat column never shrinks below CHAT_MIN_WIDTH, so its header (and every action in it)
-//      stays inside the column instead of spilling over the panel next to it;
-//   2. the Contact Info shrinks down to its own minimum (ContactInfoPanel's MIN_WIDTH);
-//   3. if the row still does not fit, it becomes a side sheet inside the chat column, under the chat
-//      header (infoAsOverlay), rather than pushing the chat to zero. The Notes panel is never closed
-//      by any of this, and the sheet never covers a control of another panel.
+// Four areas share the row on desktop: status rail, conversation list, chat and the side panels (Contact Info
+// and the optional Notes). The conversation is what must stay readable, so the others yield, in this order:
+//   1. the Contact Info shrinks to its minimum, then the list to its own (flex-shrink weights in the template);
+//   2. if the row still does not fit, the Contact Info leaves it and covers the conversation, under the chat
+//      header (infoAsOverlay). It covers it whole: a partial sheet would hide the right-aligned outgoing
+//      messages. It is never opened that way without a tap. Notes is never closed by the adaptation;
+//   3. if not even list + chat (+ Notes) fit, the view shows one pane at a time (isMobile).
 // CHAT_MIN_WIDTH: the chat header needs 377px for its actions (avatar, seven action buttons and its
 // padding, measured by e2e/tests/chat/chat-layout.spec.ts) plus about 100px so the contact name stays readable.
+// Without the Contact Info in the row it may go down to CHAT_COMPACT_WIDTH before the view gives up the list.
 const CHAT_MIN_WIDTH = 480
+const CHAT_COMPACT_WIDTH = 400
+const STATUS_RAIL_WIDTH = 92 // .page-rail
+const NOTES_WIDTH = 320 // ConversationNotes' w-80
+const INFO_MIN_WIDTH = 280 // ContactInfoPanel's MIN_WIDTH
 const layoutRoot = ref<HTMLElement | null>(null)
 const chatColumn = ref<HTMLElement | null>(null)
-const infoAsOverlay = ref(false)
-let settlingInfoLayout = false
+const { width: rowWidth } = useElementSize(layoutRoot)
 
-async function settleInfoLayout() {
-  if (settlingInfoLayout) return
-  settlingInfoLayout = true
-  try {
-    // Measure with the Contact Info in the row (already at its minimum if the row is tight): if the row
-    // still overflows, the columns cannot all fit and the Contact Info leaves the row.
-    infoAsOverlay.value = false
-    await nextTick()
-    const el = layoutRoot.value
-    if (!isMobile.value && isInfoPanelOpen.value && el && el.scrollWidth > el.clientWidth + 1) {
-      infoAsOverlay.value = true
-    }
-  } finally {
-    settlingInfoLayout = false
-  }
-}
-watch(
-  [isMobile, isInfoPanelOpen, isNotesPanelOpen, contactsWidth, () => contactsStore.currentContact?.id],
-  settleInfoLayout,
-  { flush: 'post' },
-)
-useResizeObserver(layoutRoot, settleInfoLayout)
+// Room left for the chat with every other column in the row at its minimum.
+const roomForChat = computed(() =>
+  rowWidth.value - STATUS_RAIL_WIDTH - CONTACTS_MIN_WIDTH
+    - (isNotesPanelOpen.value && contactsStore.currentContact ? NOTES_WIDTH : 0))
+// rowWidth is 0 until the first measurement: assume it fits rather than flash the one-pane layout.
+const isRowTooNarrow = computed(() => rowWidth.value > 0 && roomForChat.value < CHAT_COMPACT_WIDTH)
+const isMobile = computed(() => isPhoneViewport.value || isRowTooNarrow.value)
+const infoFitsRow = computed(() => rowWidth.value === 0 || roomForChat.value - INFO_MIN_WIDTH >= CHAT_MIN_WIDTH)
+const infoAsOverlay = computed(() => !isMobile.value && isInfoPanelOpen.value && !infoFitsRow.value)
+const chatMinWidth = computed(() => Math.min(CHAT_MIN_WIDTH, Math.max(CHAT_COMPACT_WIDTH, roomForChat.value)))
+
+// One pane at a time: Contact Info and Notes replace the conversation, so they only open by an explicit tap.
+// Entering this mode (rotation, resize) or switching contact always lands on the conversation.
+watch(isMobile, (mobile) => {
+  if (mobile) isInfoPanelOpen.value = false
+}, { immediate: true })
+watch(() => contactsStore.currentContact?.id, () => {
+  if (isMobile.value) isNotesPanelOpen.value = false
+  if (isMobile.value || !infoFitsRow.value) isInfoPanelOpen.value = false
+})
 
 function startContactsResize(e: MouseEvent) {
   isResizingContacts.value = true
@@ -908,7 +912,7 @@ async function selectContact(id: string) {
       // Mobile: never auto-open (see isInfoPanelOpen's declaration) — it
       // would hijack navigation, jumping straight past the conversation
       // the agent just tapped into.
-      if (!isMobile.value && contactSessionData.value?.panel_config?.sections?.length > 0) {
+      if (!isMobile.value && infoFitsRow.value && contactSessionData.value?.panel_config?.sections?.length > 0) {
         isInfoPanelOpen.value = true
       }
     } else {
@@ -2043,9 +2047,9 @@ async function sendMediaMessage() {
          hides once a contact is selected (Chat Area below takes over). -->
     <div
       v-if="!isMobile || !contactsStore.currentContact"
-      class="relative shrink-0 border-r border-white/[0.08] light:border-gray-200 flex flex-col bg-[#0a0a0b] light:bg-white"
+      class="relative border-r border-white/[0.08] light:border-gray-200 flex flex-col bg-[#0a0a0b] light:bg-white"
       :class="isMobile && 'w-full'"
-      :style="!isMobile && { width: contactsWidth + 'px' }"
+      :style="!isMobile && { width: contactsWidth + 'px', minWidth: CONTACTS_MIN_WIDTH + 'px' }"
     >
       <!-- Drag-to-resize handle (right edge) — desktop only, the mobile pane is always full-width -->
       <div
@@ -2217,13 +2221,13 @@ async function sendMediaMessage() {
 
     <!-- Chat Area — on mobile, only rendered once a contact is picked (the
          Contacts List above takes the full screen otherwise), and hidden in
-         turn once isInfoPanelOpen hands the screen to ContactInfoPanel. -->
+         turn once isInfoPanelOpen / isNotesPanelOpen hands the screen to that panel. -->
     <div
       v-if="!isMobile || contactsStore.currentContact"
       ref="chatColumn"
       class="relative min-w-0 flex-1 flex flex-col bg-[#0f0f10] light:bg-gray-50"
-      :class="isMobile && contactsStore.currentContact && isInfoPanelOpen && 'hidden'"
-      :style="!isMobile && { minWidth: CHAT_MIN_WIDTH + 'px' }"
+      :class="isMobile && contactsStore.currentContact && (isInfoPanelOpen || isNotesPanelOpen) && 'hidden'"
+      :style="!isMobile && { minWidth: chatMinWidth + 'px' }"
     >
       <!-- No Contact Selected -->
       <div
@@ -2242,7 +2246,7 @@ async function sendMediaMessage() {
       <!-- Chat Interface -->
       <template v-else>
         <!-- Chat Header -->
-        <div class="h-14 flex-shrink-0 px-4 max-md:px-2 max-md:h-auto max-md:flex-wrap max-md:py-1 border-b border-white/[0.08] light:border-gray-200 flex items-center justify-between bg-[#0f0f10] light:bg-white">
+        <div class="chat-header h-14 flex-shrink-0 px-4 max-md:px-2 max-md:h-auto max-md:flex-wrap max-md:py-1 border-b border-white/[0.08] light:border-gray-200 flex items-center justify-between bg-[#0f0f10] light:bg-white">
           <div class="flex min-w-0 items-center gap-2 max-md:w-full">
             <Button
               v-if="isMobile"
@@ -2361,8 +2365,8 @@ async function sendMediaMessage() {
               @click="toggleConversationStatus"
             >
               <component :is="isConversationResolved ? RotateCcw : CheckCircle2" class="h-4 w-4" />
-              <!-- Label hidden below sm: at phone width the header cannot carry it plus the pin and the other actions. The accessible name stays. -->
-              <span class="hidden sm:inline">{{ isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation') }}</span>
+              <!-- Label hidden when the header itself is narrow (phone, or side panels open): it cannot carry it plus the other actions. The accessible name stays. -->
+              <span class="chat-header-label">{{ isConversationResolved ? $t('chat.reopenConversation') : $t('chat.resolveConversation') }}</span>
             </Button>
             <Tooltip>
               <TooltipTrigger as-child>
@@ -2442,7 +2446,7 @@ async function sendMediaMessage() {
         <!-- Account Tabs (shown when contact has messages from multiple WhatsApp accounts) -->
         <div
           v-if="orgAccounts.length > 1 && selectedAccount"
-          class="flex-shrink-0 px-4 py-2 border-b border-white/[0.08] light:border-gray-200 bg-[#0a0a0b] light:bg-gray-50"
+          class="flex-shrink-0 overflow-x-auto px-4 max-md:px-2 py-2 border-b border-white/[0.08] light:border-gray-200 bg-[#0a0a0b] light:bg-gray-50"
         >
           <div class="inline-flex items-center gap-1 rounded-lg bg-white/[0.06] light:bg-gray-100 p-1">
             <button
@@ -2476,7 +2480,7 @@ async function sendMediaMessage() {
             </div>
           </Transition>
 
-          <ScrollArea :ref="(el: any) => messagesScroll.scrollAreaRef.value = el" class="h-full p-3 chat-background">
+          <ScrollArea :ref="(el: any) => messagesScroll.scrollAreaRef.value = el" orientation="vertical" class="h-full p-3 chat-background">
             <div class="space-y-2">
               <!-- Loading indicator for older messages -->
               <div v-if="contactsStore.isLoadingOlderMessages" class="flex justify-center py-2">
@@ -2515,13 +2519,15 @@ async function sendMediaMessage() {
               <div
                 :id="`message-${message.id}`"
                 :class="[
-                  'flex group',
+                  'flex',
                   message.direction === 'outgoing' ? 'justify-end' : 'justify-start'
                 ]"
               >
+              <!-- The bubble, not the whole row, is what shows the actions: hover or a tap on the text itself -->
               <div
+                tabindex="-1"
                 :class="[
-                  'chat-bubble',
+                  'chat-bubble group outline-none',
                   message.direction === 'outgoing' ? 'chat-bubble-outgoing' : 'chat-bubble-incoming'
                 ]"
               >
@@ -2567,7 +2573,7 @@ async function sendMediaMessage() {
                     v-if="message.media_mime_type?.startsWith('image/')"
                     :src="getMediaUrl(message)"
                     alt="Template header"
-                    class="max-w-[280px] max-h-[300px] rounded-lg cursor-pointer object-cover"
+                    class="max-w-[min(280px,100%)] max-h-[300px] rounded-lg cursor-pointer object-cover"
                     @click="openMediaPreview(message)"
                     @error="handleImageError($event)"
                   />
@@ -2575,7 +2581,7 @@ async function sendMediaMessage() {
                     v-else-if="message.media_mime_type?.startsWith('video/')"
                     :src="getMediaUrl(message)"
                     controls
-                    class="max-w-[280px] max-h-[300px] rounded-lg"
+                    class="max-w-[min(280px,100%)] max-h-[300px] rounded-lg"
                   />
                   <button
                     v-else-if="isPreviewableDocument(message)"
@@ -2583,8 +2589,8 @@ async function sendMediaMessage() {
                     class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors cursor-pointer text-left w-full"
                     @click="openMediaPreview(message)"
                   >
-                    <FileText class="h-5 w-5 text-muted-foreground" />
-                    <span class="text-sm truncate max-w-[200px]">{{ message.media_filename || 'Document' }}</span>
+                    <FileText class="h-5 w-5 shrink-0 text-muted-foreground" />
+                    <span class="min-w-0 text-sm truncate max-w-[200px]">{{ message.media_filename || 'Document' }}</span>
                   </button>
                   <a
                     v-else
@@ -2592,8 +2598,8 @@ async function sendMediaMessage() {
                     :download="message.media_filename || 'document'"
                     class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors"
                   >
-                    <FileText class="h-5 w-5 text-muted-foreground" />
-                    <span class="text-sm truncate max-w-[200px]">{{ message.media_filename || 'Document' }}</span>
+                    <FileText class="h-5 w-5 shrink-0 text-muted-foreground" />
+                    <span class="min-w-0 text-sm truncate max-w-[200px]">{{ message.media_filename || 'Document' }}</span>
                   </a>
                 </div>
                 <!-- Image message -->
@@ -2601,7 +2607,7 @@ async function sendMediaMessage() {
                   <img
                     :src="getMediaUrl(message)"
                     :alt="message.content?.body || 'Image'"
-                    class="max-w-[280px] max-h-[300px] rounded-lg cursor-pointer object-cover"
+                    class="max-w-[min(280px,100%)] max-h-[300px] rounded-lg cursor-pointer object-cover"
                     @click="openMediaPreview(message)"
                     @error="handleImageError($event)"
                   />
@@ -2611,7 +2617,7 @@ async function sendMediaMessage() {
                   <img
                     :src="getMediaUrl(message)"
                     alt="Sticker"
-                    class="max-w-[128px] max-h-[128px] cursor-pointer"
+                    class="max-w-[min(128px,100%)] max-h-[128px] cursor-pointer"
                     @click="openMediaPreview(message)"
                     @error="handleImageError($event)"
                   />
@@ -2621,7 +2627,7 @@ async function sendMediaMessage() {
                   <video
                     :src="getMediaUrl(message)"
                     controls
-                    class="max-w-[280px] max-h-[300px] rounded-lg"
+                    class="max-w-[min(280px,100%)] max-h-[300px] rounded-lg"
                     @error="handleMediaError($event, 'video')"
                   />
                 </div>
@@ -2630,7 +2636,7 @@ async function sendMediaMessage() {
                   <audio
                     :src="getMediaUrl(message)"
                     controls
-                    class="max-w-[280px]"
+                    class="max-w-[min(280px,100%)]"
                     @error="handleMediaError($event, 'audio')"
                   />
                 </div>
@@ -2642,8 +2648,8 @@ async function sendMediaMessage() {
                     class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors cursor-pointer text-left w-full"
                     @click="openMediaPreview(message)"
                   >
-                    <FileText class="h-5 w-5 text-muted-foreground" />
-                    <span class="text-sm truncate max-w-[200px]">
+                    <FileText class="h-5 w-5 shrink-0 text-muted-foreground" />
+                    <span class="min-w-0 text-sm truncate max-w-[200px]">
                       {{ message.media_filename || 'Document' }}
                     </span>
                   </button>
@@ -2653,8 +2659,8 @@ async function sendMediaMessage() {
                     :download="message.media_filename || 'document'"
                     class="flex items-center gap-2 px-3 py-2 bg-background/50 rounded-lg hover:bg-background/80 transition-colors"
                   >
-                    <FileText class="h-5 w-5 text-muted-foreground" />
-                    <span class="text-sm truncate max-w-[200px]">
+                    <FileText class="h-5 w-5 shrink-0 text-muted-foreground" />
+                    <span class="min-w-0 text-sm truncate max-w-[200px]">
                       {{ message.media_filename || 'Document' }}
                     </span>
                   </a>
@@ -2815,80 +2821,51 @@ async function sendMediaMessage() {
                   <AlertCircle class="h-3 w-3" />
                   <span>{{ message.error_message || 'Failed to send' }}</span>
                 </span>
-              </div>
-              <!-- Action buttons for incoming messages -->
-              <div v-if="message.direction === 'incoming'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:gap-0 transition-opacity self-center ml-1">
-                <Popover :open="reactionPickerMessageId === message.id" @update:open="(open: boolean) => reactionPickerMessageId = open ? message.id : null">
-                  <PopoverTrigger as-child>
-                    <Button variant="ghost" size="icon" class="h-6 w-6 [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7" :aria-label="$t('chat.addReaction')">
-                      <SmilePlus class="h-3 w-3" aria-hidden="true" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent side="top" class="w-auto p-2">
-                    <div class="flex gap-1">
-                      <button
-                        v-for="emoji in quickReactionEmojis"
-                        :key="emoji"
-                        class="text-lg hover:bg-muted p-1 rounded cursor-pointer"
-                        @click="sendReaction(message.id, emoji)"
-                      >
-                        {{ emoji }}
-                      </button>
-                    </div>
-                  </PopoverContent>
-                </Popover>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-6 w-6 [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7"
-                  :aria-label="$t('chat.reply')"
-                  @click="replyToMessage(message)"
-                >
-                  <Reply class="h-3 w-3" aria-hidden="true" />
-                </Button>
-              </div>
-              <!-- Reply button for outgoing messages (shown on hover) -->
-              <div v-if="message.direction === 'outgoing'" class="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:gap-0 transition-opacity self-center ml-1">
-                <Popover :open="reactionPickerMessageId === message.id" @update:open="(open: boolean) => reactionPickerMessageId = open ? message.id : null">
-                  <PopoverTrigger as-child>
-                    <Button variant="ghost" size="icon" class="h-6 w-6 [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7" :aria-label="$t('chat.addReaction')">
-                      <SmilePlus class="h-3 w-3" aria-hidden="true" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent side="top" class="w-auto p-2">
-                    <div class="flex gap-1">
-                      <button
-                        v-for="emoji in quickReactionEmojis"
-                        :key="emoji"
-                        class="text-lg hover:bg-muted p-1 rounded cursor-pointer"
-                        @click="sendReaction(message.id, emoji)"
-                      >
-                        {{ emoji }}
-                      </button>
-                    </div>
-                  </PopoverContent>
-                </Popover>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-6 w-6 [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7"
-                  :aria-label="$t('chat.reply')"
-                  @click="replyToMessage(message)"
-                >
-                  <Reply class="h-3 w-3" aria-hidden="true" />
-                </Button>
-                <Button
-                  v-if="message.status === 'failed' && message.message_type !== 'template'"
-                  variant="ghost"
-                  size="icon"
-                  class="h-6 w-6 text-destructive hover:text-destructive"
-                  :disabled="retryingMessageId === message.id"
-                  @click="retryMessage(message)"
-                  :title="$t('chat.retrySending')"
-                >
-                  <Loader2 v-if="retryingMessageId === message.id" class="h-3 w-3 animate-spin" />
-                  <RotateCw v-else class="h-3 w-3" />
-                </Button>
+                <!-- Message actions: a small toolbar floating on the bubble's top corner, shown on hover,
+                     keyboard focus or a tap on the message. It takes no room beside the bubble, so both sides
+                     of the conversation sit flush with their margins. -->
+                <div class="absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-full border border-white/10 light:border-gray-200 bg-[#1c1c1f] light:bg-white px-0.5 shadow-md opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity">
+                  <Popover :open="reactionPickerMessageId === message.id" @update:open="(open: boolean) => reactionPickerMessageId = open ? message.id : null">
+                    <PopoverTrigger as-child>
+                      <Button variant="ghost" size="icon" class="h-6 w-6 rounded-full [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7" :aria-label="$t('chat.addReaction')">
+                        <SmilePlus class="h-3 w-3" aria-hidden="true" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent side="top" class="w-auto p-2">
+                      <div class="flex gap-1">
+                        <button
+                          v-for="emoji in quickReactionEmojis"
+                          :key="emoji"
+                          class="text-lg hover:bg-muted p-1 rounded cursor-pointer"
+                          @click="sendReaction(message.id, emoji)"
+                        >
+                          {{ emoji }}
+                        </button>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="h-6 w-6 rounded-full [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7"
+                    :aria-label="$t('chat.reply')"
+                    @click="replyToMessage(message)"
+                  >
+                    <Reply class="h-3 w-3" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    v-if="message.direction === 'outgoing' && message.status === 'failed' && message.message_type !== 'template'"
+                    variant="ghost"
+                    size="icon"
+                    class="h-6 w-6 rounded-full text-destructive hover:text-destructive"
+                    :disabled="retryingMessageId === message.id"
+                    @click="retryMessage(message)"
+                    :title="$t('chat.retrySending')"
+                  >
+                    <Loader2 v-if="retryingMessageId === message.id" class="h-3 w-3 animate-spin" />
+                    <RotateCw v-else class="h-3 w-3" />
+                  </Button>
+                </div>
               </div>
             </div>
             </template>
@@ -3024,6 +3001,7 @@ async function sendMediaMessage() {
     <!-- Notes Side Panel -->
     <ConversationNotes
       v-if="contactsStore.currentContact && isNotesPanelOpen"
+      :full-width="isMobile"
       :contact-id="contactsStore.currentContact.id"
       @close="isNotesPanelOpen = false"
     />
@@ -3031,18 +3009,19 @@ async function sendMediaMessage() {
     <!-- Contact Info Panel — Oportunidades/Ocorrências render as sections of
          this same column (spec item 4), not separate side panels. -->
     <!-- The wrapper is invisible (`contents`) while the panel is a column of the row. When the
-         columns cannot all fit (see settleInfoLayout) the panel moves INTO the chat column as a
-         side sheet under the chat header (top-14 = the header's h-14): it never covers the
+         columns cannot all fit (see infoAsOverlay) the panel moves INTO the chat column, over the
+         conversation and under the chat header (top-14 = the header's h-14): it never covers the
          header's actions nor the Notes panel, and it does not squeeze the chat. -->
     <Teleport :to="chatColumn ?? 'body'" :disabled="!infoAsOverlay || !chatColumn">
       <div
         v-if="contactsStore.currentContact && isInfoPanelOpen"
         data-testid="contact-info-slot"
         :data-overlay="infoAsOverlay"
-        :class="infoAsOverlay ? 'absolute bottom-0 right-0 top-14 z-30 max-w-full shadow-2xl' : 'contents'"
+        :class="infoAsOverlay ? 'absolute inset-x-0 bottom-0 top-14 z-30' : 'contents'"
       >
         <ContactInfoPanel
           :contact="contactsStore.currentContact"
+          :full-width="isMobile || infoAsOverlay"
           :session-data="contactSessionData"
           :source-transfer-id="activeTransferId ?? undefined"
           @close="isInfoPanelOpen = false"

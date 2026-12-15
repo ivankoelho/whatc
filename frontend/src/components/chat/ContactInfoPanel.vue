@@ -77,6 +77,8 @@ const props = defineProps<{
   contact: Contact
   sessionData?: SessionData | null
   sourceTransferId?: string
+  /** The chat shows one pane at a time: this panel takes it all, with a back button. */
+  fullWidth?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -89,7 +91,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const tagsStore = useTagsStore()
 const authStore = useAuthStore()
-const isMobile = useIsMobile()
+const isPhoneViewport = useIsMobile()
+const isMobile = computed(() => props.fullWidth || isPhoneViewport.value)
 const collapsedSections = ref<Record<string, boolean>>({})
 const tagSelectorOpen = ref(false)
 const isUpdatingTags = ref(false)
@@ -367,7 +370,7 @@ async function updateContactTags(tags: string[]) {
 <template>
   <div
     class="flex flex-col bg-muted/60 h-full relative"
-    :class="isMobile && 'w-full'"
+    :class="isMobile ? 'w-full' : 'shrink-[1000]'"
     :style="!isMobile && { width: `${panelWidth}px`, minWidth: `${MIN_WIDTH}px` }"
   >
     <!-- Resize Handle — desktop only, the mobile pane is always full-width -->
@@ -390,7 +393,7 @@ async function updateContactTags(tags: string[]) {
     </div>
 
     <!-- Each block is a white card on the grey panel, like Bitrix's sidebar -->
-    <ScrollArea class="scroll-clamp-x flex-1">
+    <ScrollArea orientation="vertical" class="flex-1">
       <div class="p-3 space-y-3">
         <!-- Contact Header -->
         <div class="relative flex flex-col items-center gap-3 rounded-xl bg-card p-5 text-center shadow-sm">

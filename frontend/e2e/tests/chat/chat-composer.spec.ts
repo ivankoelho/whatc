@@ -129,11 +129,22 @@ test.describe('Chat composer interactions', () => {
     await expect(composer).toHaveValue('')
   })
 
+  test('the message actions show only over the bubble, not the empty width of its row', async ({ page }) => {
+    const row = page.locator(`#message-${incomingMessageId}`)
+    const actions = row.locator('.chat-bubble .absolute.-top-3')
+    const box = (await row.boundingBox())!
+    // The incoming bubble sits on the left: the far right of its row is empty space.
+    await page.mouse.move(box.x + box.width - 10, box.y + box.height / 2)
+    await expect(actions).toHaveCSS('opacity', '0')
+    await row.locator('.chat-bubble').hover()
+    await expect(actions).toHaveCSS('opacity', '1')
+  })
+
   test('clicking Reply on a bubble shows the reply indicator', async ({ page }) => {
-    // Hover the message group container so the reply button (visible only
+    // Hover the bubble itself (not its row) so the reply button (visible only
     // on hover via opacity-0 group-hover:opacity-100) becomes interactive.
     const wrap = page.locator(`#message-${incomingMessageId}`)
-    await wrap.hover()
+    await wrap.locator(".chat-bubble").hover()
 
     // Click the Reply icon button next to the bubble.
     const replyBtn = wrap.locator('xpath=..').locator('button').filter({
@@ -150,7 +161,7 @@ test.describe('Chat composer interactions', () => {
 
   test('cancelling a reply (X) hides the reply indicator', async ({ page }) => {
     const wrap = page.locator(`#message-${incomingMessageId}`)
-    await wrap.hover()
+    await wrap.locator(".chat-bubble").hover()
     await wrap.locator('xpath=..').locator('button').filter({
       has: page.locator('[class*="lucide-reply"]'),
     }).first().click()
@@ -172,7 +183,7 @@ test.describe('Chat composer interactions', () => {
 
   test('sending a reply produces a bubble with the reply preview', async ({ page }) => {
     const wrap = page.locator(`#message-${incomingMessageId}`)
-    await wrap.hover()
+    await wrap.locator(".chat-bubble").hover()
     await wrap.locator('xpath=..').locator('button').filter({
       has: page.locator('[class*="lucide-reply"]'),
     }).first().click()

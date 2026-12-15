@@ -282,7 +282,30 @@
 .chat-bubble {
   @apply relative px-4 py-2.5 text-sm;
   max-width: 65%;
+  min-width: 0;
+  /* a long link or code must wrap inside the bubble, never stretch it */
+  overflow-wrap: anywhere;
   border-radius: 1rem;
+}
+
+@media (max-width: 767px) {
+  .chat-bubble { max-width: 85%; }
+}
+
+/* Conversation scrollbar: thin and translucent so it does not compete with the messages; solid only when grabbed. */
+.chat-background > [data-orientation="vertical"] {
+  width: 6px;
+  opacity: 0.35;
+  transition: opacity 0.2s;
+}
+.chat-background > [data-orientation="vertical"]:hover { opacity: 0.8; }
+
+/* The resolve label depends on the header's own width, not the window's: the
+   side panels can leave a narrow header in a wide window. */
+.chat-header { container-type: inline-size; }
+.chat-header-label { display: none; }
+@container (min-width: 600px) {
+  .chat-header-label { display: inline; }
 }
 
 /* Incoming bubble - glass effect */
