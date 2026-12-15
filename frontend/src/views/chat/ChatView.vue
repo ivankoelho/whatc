@@ -2518,15 +2518,16 @@ async function sendMediaMessage() {
               <!-- Message bubble -->
               <div
                 :id="`message-${message.id}`"
-                tabindex="-1"
                 :class="[
-                  'flex group outline-none',
+                  'flex',
                   message.direction === 'outgoing' ? 'justify-end' : 'justify-start'
                 ]"
               >
+              <!-- The bubble, not the whole row, is what shows the actions: hover or a tap on the text itself -->
               <div
+                tabindex="-1"
                 :class="[
-                  'chat-bubble',
+                  'chat-bubble group outline-none',
                   message.direction === 'outgoing' ? 'chat-bubble-outgoing' : 'chat-bubble-incoming'
                 ]"
               >
